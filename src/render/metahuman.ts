@@ -22,7 +22,7 @@ const jointMap = [
 ] as const;
 
 type Link = { source: THREE.Bone; target: THREE.Bone; correction: THREE.Quaternion };
-type FaceControl = { weights: number[]; index: number; effort: number; pain: number };
+type FaceControl = { weights: number[]; index: number; effort: number; pain: number; blink: boolean };
 const endPosition = new THREE.Vector3();
 const startPosition = new THREE.Vector3();
 function direction(map: Record<string, THREE.Bone>, from: string, to: string) {
@@ -34,6 +34,7 @@ export class MetaHumanRig {
   readonly bones: Record<string, THREE.Bone> = {};
   private readonly links: Link[] = [];
   private readonly face: FaceControl[] = [];
+  private readonly eyes: { bone: THREE.Bone; rest: THREE.Quaternion }[] = [];
   private readonly offset = new THREE.Vector3();
   private readonly pelvisRest = new THREE.Vector3();
   private readonly sourcePelvis: THREE.Bone;
@@ -62,10 +63,14 @@ export class MetaHumanRig {
               : name.includes('brow_down')
                 ? [0.37, 0.55]
                 : [0.03, 0.43];
-          this.face.push({ weights, index, effort, pain });
+          this.face.push({ weights, index, effort, pain, blink: name.includes('__eye_blink_') });
         }
       }
     });
+    for (const side of ['L', 'R']) {
+      const eye = this.bones[`FACIAL_${side}_Eye`];
+      if (eye) this.eyes.push({ bone: eye, rest: eye.quaternion.clone() });
+    }
     this.sourcePelvis = source['pelvis']!;
     this.pelvis = this.bones['pelvis']!;
     const rest = root.worldToLocal(this.sourcePelvis.getWorldPosition(new THREE.Vector3()));
@@ -122,9 +127,16 @@ export class MetaHumanRig {
     }
   }
 
-  expression(effort: number, pain: number): void {
-    for (const { weights, index, effort: e, pain: p } of this.face) {
-      weights[index] = Math.min(1, effort * e + pain * p);
+  expression(effort: number, pain: number, time: number): void {
+    const cycle = time + Math.sin(time * 0.87) * 0.45;
+    const blink = Math.max(0, 1 - Math.abs((cycle % 4.1) - 3.8) / 0.09);
+    for (const { weights, index, effort: e, pain: p, blink: lid } of this.face) {
+      weights[index] = Math.min(1, lid ? Math.max(blink, pain * 0.65) : effort * e + pain * p);
+    }
+    for (const { bone, rest } of this.eyes) {
+      bone.quaternion.copy(rest);
+      bone.rotateY(Math.sin(Math.floor(time * 1.7) * 2.4) * 0.036);
+      bone.rotateX(Math.sin(Math.floor(time * 1.13) * 1.8) * 0.021);
     }
   }
 }

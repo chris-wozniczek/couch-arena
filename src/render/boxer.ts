@@ -13,13 +13,20 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import {
   exp,
+  cameraPosition,
   float,
   materialColor,
   mix,
   mx_noise_float,
+  normalMap,
+  normalWorld,
   positionGeometry,
+  positionWorld,
   smoothstep as tslSmoothstep,
   uniform,
+  texture,
+  uv,
+  vec2,
   vec3,
   vec4,
 } from 'three/tsl';
@@ -42,6 +49,14 @@ import { GLOVE_INSET, makeGlove, orientGlove } from './gloves';
 import { loadMetaHuman, MetaHumanRig } from './metahuman';
 import type { QualityTier } from './engine';
 import { addBoxingKit } from './boxer-kit';
+import { noiseNormalMap } from './textures';
+
+let poreMap: THREE.CanvasTexture | undefined;
+const SPRAY_COUNT = 14;
+const sprayGeometry = new THREE.IcosahedronGeometry(1, 0);
+const sprayMaterial = new THREE.MeshBasicMaterial({ color: 0xc9e4ff });
+const sprayOrigin = new THREE.Vector3();
+const sprayTransform = new THREE.Matrix4();
 
 interface Assets {
   controls: ControlJoint;
@@ -281,6 +296,11 @@ export class Boxer {
   private gloveR: THREE.Mesh;
   private target = new THREE.Vector3(0, 1.6, 1);
   private breathe = Math.random() * 10;
+  private readonly spray = new THREE.InstancedMesh(sprayGeometry, sprayMaterial, SPRAY_COUNT);
+  private readonly sprayStart = new THREE.Vector3();
+  private sprayAge = 1;
+  private spraySide = 1;
+  private sprayStrength = 0;
   /** Current arm-drop amount from body shots (0 = full guard). */
   private drop = 0;
   /** Visual state for hit flash. */
@@ -347,6 +367,10 @@ export class Boxer {
     this.gloveR.scale.multiplyScalar(handScale);
     this.gloveInset = GLOVE_INSET * handScale;
     this.root.add(this.gloveL, this.gloveR);
+    this.spray.visible = false;
+    this.spray.frustumCulled = false;
+    this.spray.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.root.add(this.spray);
     this.measure();
     this.update(0);
   }
@@ -371,10 +395,22 @@ export class Boxer {
     m.roughness = src.roughness;
     m.metalness = src.metalness;
     m.color.set(0xffffff);
-    m.sheen = 0.35;
+    m.sheen = 0.19;
     m.sheenRoughness = 0.55;
     m.sheenColor = new THREE.Color(0xd08a70);
-    m.specularIntensity = 0.6;
+    const bodySkin = src.name === 'body';
+    if (src.normalMap) {
+      poreMap ??= noiseNormalMap(128, 40, 1.9, 21);
+      const baked = texture(src.normalMap).rgb;
+      const pores = texture(poreMap, uv().mul(bodySkin ? 27 : 14))
+        .rg.sub(0.5)
+        .mul(0.22);
+      const scale = bodySkin ? 1.14 : 0.94;
+      m.normalNode = normalMap(
+        vec3(baked.rg.add(pores).clamp(0, 1), baked.b),
+        vec2(src.normalScale.x * scale, src.normalScale.y * scale),
+      );
+    }
     const p = uniform(bind.clone()).mul(vec4(positionGeometry, 1)).xyz;
     const grain = mx_noise_float(p.mul(70)).mul(0.35).add(0.75);
     let redness: THREE.Node<'float'> = float(0);
@@ -391,13 +427,18 @@ export class Boxer {
     }
     const base = materialColor.rgb;
     // Warm the skin slightly (blood under the surface) and deepen it where sweat collects.
-    const skin = base.mul(vec3(1.04, 0.98, 0.95));
+    const tone = mx_noise_float(p.mul(16)).mul(0.5).add(0.5);
+    const skin = base.mul(mix(vec3(0.91, 0.85, 0.84), vec3(1.13, 1.06, 1.01), tone));
     const red = mix(skin, skin.mul(vec3(1.05, 0.55, 0.5)), redness.clamp(0, 1).mul(0.75));
     const bruised = mix(red, skin.mul(vec3(0.42, 0.26, 0.36)), purple.clamp(0, 1).mul(0.8));
     m.colorNode = bruised;
-    const wet = mx_noise_float(p.mul(28)).mul(0.5).add(0.5);
-    m.clearcoatNode = this.sweat.mul(wet.mul(0.5).add(0.5)).mul(0.7).add(0.06);
+    const wet = mx_noise_float(p.mul(35)).mul(0.5).add(0.5);
+    m.specularIntensityNode = wet.mul(0.26).add(0.36);
+    m.roughnessNode = wet.mul(0.17).add(0.48).sub(this.sweat.mul(0.08));
+    m.clearcoatNode = this.sweat.mul(wet.mul(0.65).add(0.35)).mul(0.72).add(0.025);
     m.clearcoatRoughnessNode = float(0.3).sub(this.sweat.mul(0.12));
+    const rim = cameraPosition.sub(positionWorld).normalize().dot(normalWorld).clamp(0, 1).oneMinus().pow(3);
+    m.emissiveNode = bruised.mul(vec3(0.085, 0.029, 0.017)).mul(rim);
     return m;
   }
 
@@ -415,6 +456,8 @@ export class Boxer {
   reset(): void {
     for (const u of Object.values(this.bruise)) u.value = 0;
     this.sweat.value = 0;
+    this.sprayAge = 1;
+    this.spray.visible = false;
     this.downState = 'up';
     this.collapseT = this.staggerT = this.gait = this.stride = this.advance = 0;
     this.capturedReaction = null;
@@ -592,6 +635,14 @@ export class Boxer {
     if (h.blocked) this.guardKnock.kick(3 + h.strength * 6);
     // +1 = the head/torso turns toward this boxer's left (away from the attacker's right hand).
     const side = h.hand === 'left' ? -1 : 1;
+    if (!h.blocked && h.target === 'head' && k > 0.35) {
+      this.root.worldToLocal(this.headWorld(this.sprayStart));
+      this.sprayStart.z += 0.085;
+      this.sprayStart.y -= 0.035;
+      this.sprayAge = 0;
+      this.spraySide = side;
+      this.sprayStrength = k;
+    }
     if (!h.blocked && !this.isDown) {
       this.capturedReaction = h.target === 'body' ? 'body' : h.type === 'cross' ? 'head' : null;
       this.reactionTime = 0;
@@ -633,6 +684,8 @@ export class Boxer {
 
   update(dt: number): void {
     this.breathe += dt;
+    this.sweat.value = Math.min(1, this.sweat.value + dt * 0.004);
+    this.updateSpray(dt);
     if (this.collapseT > 0) {
       this.collapseT = Math.max(0, this.collapseT - dt);
       if (this.collapseT === 0) {
@@ -709,7 +762,8 @@ export class Boxer {
       spine2.rotateX((0.1 + P.duck * 1.7 - body * 0.42 + reaction + collapse * 0.48 + drive * 0.07) * w);
       spine2.rotateZ((P.lean * 0.9 + shake * 0.03 - footwork * 0.31) * w);
       spine3.rotateY((P.twist * 0.72 + twistT * 0.42) * w);
-      spine3.rotateX((fold * 0.35 + drive * 0.09) * w);
+      const breath = Math.sin(this.breathe * 4.3) * 0.012 + Math.sin(this.breathe * 1.7) * 0.006;
+      spine3.rotateX((fold * 0.35 + drive * 0.09 + breath) * w);
       pelvis.rotateY((P.twist * 0.56 - footwork * 0.16) * w);
       pelvis.rotateZ(THREE.MathUtils.clamp(P.twist * 0.17 + footwork * 0.14, -0.18, 0.18) * w);
       const neck = this.bones['neck_01'];
@@ -732,10 +786,30 @@ export class Boxer {
     } else this.model.updateMatrixWorld(true);
     this.rig.apply();
     const effort = THREE.MathUtils.smoothstep(Math.max(P.left.wrist.z, P.right.wrist.z), 0.38, 0.59);
-    this.rig.expression(effort * w, Math.min(1, this.hurtGlow * 2.4));
+    this.rig.expression((effort * 0.85 + 0.15) * w, Math.min(1, this.hurtGlow * 2.85), this.breathe);
     this.motionOrigin.copy(this.root.position);
     this.placeGlove('left');
     this.placeGlove('right');
+  }
+
+  private updateSpray(dt: number): void {
+    if (this.sprayAge >= 0.24) return;
+    this.sprayAge += dt;
+    const t = this.sprayAge;
+    this.spray.visible = t < 0.24;
+    if (!this.spray.visible) return;
+    for (let i = 0; i < SPRAY_COUNT; i++) {
+      const angle = i * 2.39996;
+      const travel = t * this.sprayStrength * (0.7 + (i % 4) * 0.32);
+      sprayOrigin.copy(this.sprayStart);
+      sprayOrigin.x += this.spraySide * travel * (0.85 + 0.27 * Math.cos(angle));
+      sprayOrigin.y += travel * (0.25 + 0.57 * Math.sin(angle)) - 3.2 * t * t;
+      sprayOrigin.z += travel * (0.15 + 0.42 * Math.cos(angle * 2));
+      const radius = (0.0024 + (i % 5) * 0.00036) * (1 - t / 0.24);
+      sprayTransform.makeScale(radius, radius, radius).setPosition(sprayOrigin);
+      this.spray.setMatrixAt(i, sprayTransform);
+    }
+    this.spray.instanceMatrix.needsUpdate = true;
   }
 
   private solveStance(dt: number, weight: number, stagger: number): void {

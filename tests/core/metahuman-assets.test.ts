@@ -32,6 +32,21 @@ describe('packed MetaHuman geometry', () => {
           });
       const body = surfaces('body');
       const head = surfaces('head');
+      const eyes = surfaces('eyes');
+      expect(eyes.bones.map((bone) => bone.getName())).toEqual(
+        expect.arrayContaining(['FACIAL_L_Eye', 'FACIAL_R_Eye']),
+      );
+      const face = doc
+        .getRoot()
+        .listMeshes()
+        .find((mesh) => mesh.getExtras().targetNames);
+      expect(face?.getExtras().targetNames).toEqual(
+        expect.arrayContaining([
+          'head_lod0_mesh__eye_blink_L',
+          'head_lod0_mesh__eye_blink_R',
+          'head_lod0_mesh__jaw_open',
+        ]),
+      );
       const positions = (s: ReturnType<typeof surfaces>) => s.primitive.getAttribute('POSITION')!;
       const signature = (s: ReturnType<typeof surfaces>, i: number) =>
         skinWeights(s, i)

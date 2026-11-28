@@ -58,7 +58,7 @@ export class Arena {
     const pmrem = new THREE.PMREMGenerator(renderer);
     const env = pmrem.fromEquirectangular(hdr).texture;
     this.scene.environment = env;
-    this.scene.environmentIntensity = 0.12;
+    this.scene.environmentIntensity = 0.105;
     this.scene.environmentRotation.set(0, 1.2, 0);
     hdr.dispose();
     pmrem.dispose();
@@ -180,7 +180,7 @@ export class Arena {
 
   private buildLights(): void {
     const s = this.scene;
-    s.add(new THREE.HemisphereLight(0x7080a0, 0x100808, 0.18));
+    s.add(new THREE.HemisphereLight(0x7080a0, 0x100808, 0.115));
 
     // Light rig: truss square over the ring.
     const trussMat = new THREE.MeshStandardMaterial({
@@ -261,7 +261,7 @@ export class Arena {
       [-2.2, 6.0, -2.2, true],
     ];
     for (const [x, y, z, shadow] of spots) {
-      const L = new THREE.SpotLight(0xffe9cc, shadow ? 150 : 70, 16, 0.5, 0.65, 1.6);
+      const L = new THREE.SpotLight(0xffe9cc, shadow ? 165 : 52, 16, 0.5, 0.65, 1.6);
       L.position.set(x, y, z);
       L.target.position.set(x * 0.25, 0, z * 0.25);
       if (shadow) {
@@ -297,10 +297,10 @@ export class Arena {
     }
 
     // Cool rim lights from the stands to separate fighters from the background.
-    const rimA = new THREE.SpotLight(0x5f7dff, 60, 20, 0.6, 0.9, 1.5);
+    const rimA = new THREE.SpotLight(0x839eff, 92, 20, 0.6, 0.9, 1.5);
     rimA.position.set(-7, 4, -6);
     rimA.target.position.set(0, 1.4, 0);
-    const rimB = new THREE.SpotLight(0xff5f7a, 45, 20, 0.6, 0.9, 1.5);
+    const rimB = new THREE.SpotLight(0xff967b, 76, 20, 0.6, 0.9, 1.5);
     rimB.position.set(7, 4, -6);
     rimB.target.position.set(0, 1.4, 0);
     s.add(rimA, rimA.target, rimB, rimB.target);

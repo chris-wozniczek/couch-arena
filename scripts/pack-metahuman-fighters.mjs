@@ -14,8 +14,10 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies(
 });
 await MeshoptEncoder.ready;
 
-const expressions = /__(jaw_open|eye_squintInner_[LR]|brow_down_[LR]|nose_wrinkle_(left|right))$/;
+const expressions = /__(jaw_open|eye_(blink|squintInner)_[LR]|brow_down_[LR]|nose_wrinkle_(left|right))$/;
 const faceJoint = /^[Ff][Aa][Cc][Ii][Aa][Ll]_/;
+const keepFaceJoint = /^FACIAL_(C_FacialRoot|[LR]_Eye)$/;
+const removableFaceJoint = (name) => faceJoint.test(name) && !keepFaceJoint.test(name);
 
 function surface(root, name) {
   for (const node of root.listNodes()) {
@@ -123,7 +125,7 @@ function hideSkinUnderGear({ primitive, joints }, anchor) {
 
 function compactSkin(doc, skin) {
   const joints = skin.listJoints();
-  const retained = joints.filter((joint) => !faceJoint.test(joint.getName()));
+  const retained = joints.filter((joint) => !removableFaceJoint(joint.getName()));
   if (retained.length === joints.length) return;
   const index = new Map(retained.map((joint, i) => [joint, i]));
   const remap = joints.map((joint) => {
@@ -163,7 +165,7 @@ for (const name of ['BoxerA', 'BoxerB']) {
   hideSkinUnderGear(body, /^hand_[lr]$/);
   hideSkinUnderGear(body, /^foot_[lr]$/);
   for (const skin of root.listSkins()) compactSkin(doc, skin);
-  for (const node of root.listNodes().filter((joint) => faceJoint.test(joint.getName()))) node.dispose();
+  for (const node of root.listNodes().filter((joint) => removableFaceJoint(joint.getName()))) node.dispose();
   for (const mesh of root.listMeshes()) {
     const names = mesh.getExtras().targetNames;
     if (!names) continue;
