@@ -313,6 +313,7 @@ export class Boxer {
     const head = this.rig.bones['head']!.getWorldPosition(new THREE.Vector3());
     const pelvis = this.rig.bones['pelvis']!.getWorldPosition(new THREE.Vector3());
     for (const k of Object.keys(BRUISE_SITES) as BruiseSite[]) this.bruise[k] = floatUniform();
+    let body: THREE.SkinnedMesh | undefined;
     fighter.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) {
@@ -323,6 +324,7 @@ export class Boxer {
         m.material = mats.map((mm) => {
           const src = mm as THREE.MeshStandardMaterial;
           const skinned = m as THREE.SkinnedMesh;
+          if (skinned.isSkinnedMesh && src.name === 'body') body = skinned;
           const c =
             skinned.isSkinnedMesh && /^(head|body)$/.test(src.name)
               ? this.skinMaterial(
@@ -339,7 +341,8 @@ export class Boxer {
         if (mats.length === 1) m.material = (m.material as unknown as THREE.Material[])[0]!;
       }
     });
-    addBoxingKit(fighter, this.rig.bones, opts.trunkTint);
+    if (!body) throw new Error('MetaHuman body mesh is missing');
+    addBoxingKit(fighter, this.rig.bones, opts.trunkTint, body);
     this.mixer = new THREE.AnimationMixer(this.model);
     for (const [name, clip] of assets.clips) this.actions.set(name, this.mixer.clipAction(clip));
     const idle = this.actions.get('Idle_Loop');

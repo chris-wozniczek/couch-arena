@@ -15,99 +15,125 @@ const satin = new THREE.MeshPhysicalMaterial({
   side: THREE.DoubleSide,
 });
 
-const cloth = [
-  [0.33, 0.36, 0.29, 0.035],
-  [0.294, 0.365, 0.295, 0.035],
-  [0.22, 0.37, 0.294, 0.035],
-  [0.178, 0.37, 0.295, 0.032],
-  [0.15, 0.375, 0.299, 0.03],
-  [0.04, 0.398, 0.32, 0.015],
-  [-0.12, 0.455, 0.345, 0.012],
-  [-0.32, 0.5, 0.32, 0.016],
-  [-0.48, 0.51, 0.305, 0.012],
-  [-0.69, 0.492, 0.275, 0.02],
-  [-0.72, 0.49, 0.274, 0.02],
-  [-0.75, 0.487, 0.272, 0.02],
-] as const;
+type ClothVertex = {
+  position: THREE.Vector3;
+  normal: THREE.Vector3;
+  height: number;
+  lateral: number;
+  skin: Map<number, number>;
+};
 
-function addTrunks(model: THREE.Object3D, bones: Record<string, THREE.Bone>, tint: number): void {
-  const anchors = [bones['pelvis']!, bones['spine_01']!, bones['thigh_l']!, bones['thigh_r']!];
-  const pelvis = anchors[0]!.getWorldPosition(new THREE.Vector3());
-  const thigh = anchors[2]!.getWorldPosition(new THREE.Vector3());
+function clipRow(vertices: ClothVertex[], height: number, keepAbove: boolean): ClothVertex[] {
+  const inside = (v: ClothVertex) => (keepAbove ? v.height >= height : v.height <= height);
+  const result: ClothVertex[] = [];
+  for (const [i, a] of vertices.entries()) {
+    const b = vertices[(i + 1) % vertices.length]!;
+    if (inside(a)) result.push(a);
+    if (inside(a) === inside(b)) continue;
+    const t = (height - a.height) / (b.height - a.height);
+    const skin = new Map<number, number>();
+    for (const [joint, weight] of a.skin) skin.set(joint, weight * (1 - t));
+    for (const [joint, weight] of b.skin) skin.set(joint, (skin.get(joint) ?? 0) + weight * t);
+    result.push({
+      position: a.position.clone().lerp(b.position, t),
+      normal: a.normal.clone().lerp(b.normal, t),
+      height,
+      lateral: THREE.MathUtils.lerp(a.lateral, b.lateral, t),
+      skin,
+    });
+  }
+  return result;
+}
+
+function addTrunks(body: THREE.SkinnedMesh, bones: Record<string, THREE.Bone>, tint: number): void {
+  const pelvis = bones['pelvis']!.getWorldPosition(new THREE.Vector3());
+  const thigh = bones['thigh_l']!.getWorldPosition(new THREE.Vector3());
   const knee = bones['calf_l']!.getWorldPosition(new THREE.Vector3());
-  const size = thigh.distanceTo(knee);
-  const hip = Math.abs(thigh.x - pelvis.x);
-  const width = size * THREE.MathUtils.lerp(0.94, 1, THREE.MathUtils.smoothstep(size, 0.42, 0.48));
-  const depth = width * (size < 0.45 ? 0.89 : 1);
-  const segments = 32;
-  const positions: number[] = [],
-    indices: number[] = [],
-    hues: number[] = [];
-  const joints: number[] = [],
-    weights: number[] = [];
+  const length = thigh.distanceTo(knee);
+  const trim = new THREE.Color(length < 0.45 ? 0xe3e1ec : 0xe5bd70);
   const fabric = new THREE.Color(tint);
-  const trim = new THREE.Color(size < 0.45 ? 0xe3e1ec : 0xe5bd70);
   const band = new THREE.Color(0x272833).lerp(fabric, 0.3);
+  const rows = [
+    [-0.56, -0.53, trim],
+    [-0.53, 0.15, fabric],
+    [0.15, 0.175, trim],
+    [0.175, 0.3, band],
+    [0.3, 0.325, trim],
+  ] as const;
+  const { position, normal, skinIndex, skinWeight } = body.geometry.attributes;
+  const index = body.geometry.index!;
+  const rest = new THREE.Vector3();
+  const vertices = Array.from({ length: position!.count }, (_, i): ClothVertex => {
+    body.getVertexPosition(i, rest).applyMatrix4(body.matrixWorld).sub(pelvis);
+    const skin = new Map<number, number>();
+    for (let j = 0; j < 4; j++) {
+      const weight = skinWeight!.getComponent(i, j);
+      if (weight > 0) skin.set(skinIndex!.getComponent(i, j), weight);
+    }
+    return {
+      position: new THREE.Vector3().fromBufferAttribute(position!, i),
+      normal: new THREE.Vector3().fromBufferAttribute(normal!, i),
+      height: rest.y / length,
+      lateral: rest.x / length,
+      skin,
+    };
+  });
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colors: number[] = [];
+  const joints: number[] = [];
+  const weights: number[] = [];
   const color = new THREE.Color();
-  for (const [side, sign] of [1, -1].entries()) {
-    const first = positions.length / 3;
-    for (const [row, [y, outer, radiusZ, centerZ]] of cloth.entries()) {
-      const split = THREE.MathUtils.smoothstep(-y, 0.32, 0.65);
-      for (let i = 0; i <= segments; i++) {
-        const theta = (i / segments - 0.25) * Math.PI * 2;
-        const across = Math.cos(theta);
-        const fore = Math.sin(theta);
-        const fold = Math.sin(theta * 8 + y * 6 + side * 0.65) * (row < 5 ? 0.002 : 0.007);
-        const center = hip + split * 0.019;
-        const innerRadius = center - 0.012 - split * 0.009;
-        const ease = THREE.MathUtils.smoothstep(-y, 0.02, 0.28) * size;
-        const legRadius = across < 0 ? innerRadius : outer * width + ease * 0.075 - center;
-        const half = Math.max(0, across) * (outer * width + ease * 0.12);
-        const leg = center + legRadius * across;
-        const x = THREE.MathUtils.lerp(half, leg, split);
-        const zShape = THREE.MathUtils.lerp(Math.sign(fore) * Math.pow(Math.abs(fore), 0.78), fore, split);
-        const frontEase = (1 - split) * THREE.MathUtils.smoothstep(-y, -0.12, 0.18) * size;
-        const z =
-          centerZ * depth + (radiusZ * depth + ease * 0.12) * zShape + frontEase * Math.max(0, fore) * 0.12;
-        const wrinkles = (i !== 0 && i !== segments / 2 && i !== segments) || split > 0;
-        positions.push(
-          pelvis.x + sign * (x + (wrinkles ? fold * across : 0)),
-          pelvis.y + y * size + (row >= 9 ? across * 0.009 : 0),
-          pelvis.z + z + (wrinkles ? fold * fore : 0),
-        );
-        const strip = i === segments / 4 || i === segments / 4 + 1;
-        color.copy(row === 1 || row === 3 || strip || row === 10 ? trim : row < 4 ? band : fabric);
-        color.multiplyScalar(0.94 + fold * 11);
-        hues.push(color.r, color.g, color.b);
-        const lateral = THREE.MathUtils.smoothstep(x, 0.004, hip * 0.65);
-        const legWeight = THREE.MathUtils.lerp(
-          THREE.MathUtils.smoothstep(-y, -0.025, 0.27) * lateral,
-          1,
-          THREE.MathUtils.smoothstep(-y, 0.33, 0.63),
-        );
-        const upper = THREE.MathUtils.smoothstep(y, 0.02, 0.33) * 0.7;
-        joints.push(0, 1, side + 2, 0);
-        weights.push(1 - legWeight - upper, upper, legWeight, 0);
-        if (row > 0 && i < segments && (i < segments / 2 || row >= 8)) {
-          const a = first + (row - 1) * (segments + 1) + i;
-          const b = a + segments + 1;
-          if (sign === 1) indices.push(a, a + 1, b, a + 1, b + 1, b);
-          else indices.push(a, b, a + 1, a + 1, b, b + 1);
-        }
+  const p = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const add = (v: ClothVertex, base: THREE.Color) => {
+    n.copy(v.normal).normalize();
+    const outside = THREE.MathUtils.smoothstep(Math.abs(v.lateral), 0.05, 0.32);
+    const hem = 1 - THREE.MathUtils.smoothstep(v.height, -0.56, -0.26);
+    const loose = 1 - THREE.MathUtils.smoothstep(v.height, 0.12, 0.21);
+    const fold = Math.sin(v.position.z * 73 + v.height * 5) * 0.003 * outside * loose;
+    p.copy(v.position).addScaledVector(n, 0.009 + outside * (0.006 * loose + 0.013 * hem) + fold);
+    positions.push(p.x, p.y, p.z);
+    normals.push(n.x, n.y, n.z);
+    color.copy(base);
+    if (base === fabric) {
+      const stripe = THREE.MathUtils.smoothstep(Math.abs(n.x), 0.93, 0.99) * outside;
+      color.lerp(trim, stripe).multiplyScalar(0.98 + fold * 24);
+    }
+    colors.push(color.r, color.g, color.b);
+    const influence = [...v.skin].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 4);
+    const sum = influence.reduce((total, [, weight]) => total + weight, 0);
+    for (let j = 0; j < 4; j++) {
+      joints.push(influence[j]?.[0] ?? 0);
+      weights.push((influence[j]?.[1] ?? 0) / sum);
+    }
+  };
+
+  for (let i = 0; i < index.count; i += 3) {
+    const triangle = [vertices[index.getX(i)]!, vertices[index.getX(i + 1)]!, vertices[index.getX(i + 2)]!];
+    const heights = triangle.map((v) => v.height);
+    const min = Math.min(...heights);
+    const max = Math.max(...heights);
+    for (const [bottom, top, base] of rows) {
+      if (max <= bottom || min >= top) continue;
+      const polygon = clipRow(clipRow(triangle, bottom, true), top, false);
+      for (let j = 1; j < polygon.length - 1; j++) {
+        for (const v of [polygon[0]!, polygon[j]!, polygon[j + 1]!]) add(v, base);
       }
     }
   }
+
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(hues, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(joints, 4));
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
   const trunks = new THREE.SkinnedMesh(geometry, satin);
   trunks.name = 'Boxing trunks';
-  model.add(trunks);
-  trunks.bind(new THREE.Skeleton(anchors));
+  body.add(trunks);
+  trunks.bind(body.skeleton, body.bindMatrix);
   trunks.frustumCulled = false;
   trunks.castShadow = true;
   trunks.receiveShadow = true;
@@ -136,8 +162,13 @@ function sections(root: THREE.Group, parts: THREE.BufferGeometry[][], materials:
   root.add(mesh);
 }
 
-export function addBoxingKit(model: THREE.Object3D, bones: Record<string, THREE.Bone>, tint: number): void {
-  addTrunks(model, bones, tint);
+export function addBoxingKit(
+  model: THREE.Object3D,
+  bones: Record<string, THREE.Bone>,
+  tint: number,
+  body: THREE.SkinnedMesh,
+): void {
+  addTrunks(body, bones, tint);
   const trim = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.54 });
   for (const side of ['l', 'r']) {
     const foot = bones[`foot_${side}`]!;

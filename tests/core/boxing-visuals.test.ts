@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { Bone, Group, SkinnedMesh } from 'three/webgpu';
+import {
+  Bone,
+  BufferGeometry,
+  Float32BufferAttribute,
+  Group,
+  Skeleton,
+  SkinnedMesh,
+  Uint16BufferAttribute,
+  Vector3,
+} from 'three/webgpu';
 import { snapshotPose } from '../../src/render/animators';
 import { addBoxingKit } from '../../src/render/boxer-kit';
 import {
@@ -53,21 +62,66 @@ describe('boxing visual assets', () => {
       model.add(bone);
       bones[name] = bone;
     }
-    addBoxingKit(model, bones, 0xa91e37);
+    const skin = new BufferGeometry();
+    skin.setIndex([0, 2, 1, 1, 2, 3, 4, 6, 5, 5, 6, 7]);
+    skin.setAttribute(
+      'position',
+      new Float32BufferAttribute(
+        [
+          0.04, 0.6, 0.08, 0.18, 0.6, 0.08, 0.04, 1.18, 0.08, 0.18, 1.18, 0.08, -0.18, 0.6, 0.08, -0.04, 0.6,
+          0.08, -0.18, 1.18, 0.08, -0.04, 1.18, 0.08,
+        ],
+        3,
+      ),
+    );
+    skin.setAttribute(
+      'normal',
+      new Float32BufferAttribute(Array.from({ length: 8 }, () => [0, 0, 1]).flat(), 3),
+    );
+    skin.setAttribute(
+      'skinIndex',
+      new Uint16BufferAttribute(Array.from({ length: 8 }, (_, i) => [0, 0, i < 4 ? 2 : 3, 0]).flat(), 4),
+    );
+    skin.setAttribute(
+      'skinWeight',
+      new Float32BufferAttribute(Array.from({ length: 8 }, () => [0, 0, 1, 0]).flat(), 4),
+    );
+    const body = new SkinnedMesh(skin);
+    model.add(body);
+    model.updateMatrixWorld(true);
+    body.bind(new Skeleton(Object.values(bones)));
+    addBoxingKit(model, bones, 0xa91e37, body);
     const trunks = model.getObjectByName('Boxing trunks') as SkinnedMesh;
     expect(trunks.isSkinnedMesh).toBe(true);
+    expect(trunks.skeleton).toBe(body.skeleton);
     const pos = trunks.geometry.getAttribute('position');
     const weight = trunks.geometry.getAttribute('skinWeight');
     const joint = trunks.geometry.getAttribute('skinIndex');
     const hems = new Set<number>();
     for (let i = 0; i < pos.count; i++) {
       expect(weight.getX(i) + weight.getY(i) + weight.getZ(i)).toBeCloseTo(1, 5);
-      if (pos.getY(i) < 0.68) {
-        expect(weight.getZ(i)).toBe(1);
-        hems.add(joint.getZ(i));
+      expect(pos.getY(i)).toBeGreaterThan(0.72);
+      expect(pos.getZ(i) - 0.08).toBeGreaterThan(0);
+      expect(pos.getZ(i) - 0.08).toBeLessThan(0.032);
+      if (pos.getY(i) < 0.75) {
+        expect(weight.getX(i)).toBe(1);
+        hems.add(joint.getX(i));
       }
     }
     expect([...hems]).toEqual([2, 3]);
+    bones['thigh_l']!.rotateX(-1);
+    bones['thigh_r']!.rotateX(0.6);
+    model.updateMatrixWorld(true);
+    const p = new Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      const bone = bones[joint.getX(i) === 2 ? 'thigh_l' : 'thigh_r']!;
+      const bodyPlane = new Vector3(pos.getX(i), pos.getY(i), 0.08)
+        .sub(bone.position)
+        .applyQuaternion(bone.quaternion)
+        .add(bone.position);
+      const normal = new Vector3(0, 0, 1).applyQuaternion(bone.quaternion);
+      expect(trunks.getVertexPosition(i, p).sub(bodyPlane).dot(normal)).toBeGreaterThan(0);
+    }
   });
 
   it('stages the feet and lifts only the swinging foot during a step', () => {
