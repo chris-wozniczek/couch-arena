@@ -75,4 +75,58 @@ describe('PunchDetector', () => {
     const ev = detect([['jab', 300]]);
     expect(ev[0]!.time - 300).toBeLessThan(200);
   });
+
+  it.each([0.8, 1.2])(
+    'recognizes close-range straights at %s m when world depth is attenuated',
+    (distance) => {
+      const detector = new PunchDetector();
+      const frames = runScript(
+        [
+          ['jab', 300],
+          ['cross', 900],
+        ],
+        1500,
+        { distance, hfov: 100 },
+      );
+      const guard = frames[0]!;
+      const events = frames.flatMap((b) => {
+        const arms = { ...b.arms };
+        for (const hand of ['left', 'right'] as const) {
+          const f = b.arms[hand];
+          const idle = guard.arms[hand];
+          arms[hand] = {
+            ...f,
+            forward: idle.forward + 0.1 * (f.forward - idle.forward),
+            wrist: {
+              x: idle.wrist.x + 0.1 * (f.wrist.x - idle.wrist.x),
+              y: idle.wrist.y + 0.1 * (f.wrist.y - idle.wrist.y),
+              z: idle.wrist.z + 0.1 * (f.wrist.z - idle.wrist.z),
+            },
+          };
+        }
+        return detector.update({ ...b, arms });
+      });
+      expect(events.map((e) => e.type)).toEqual(['jab', 'cross']);
+    },
+  );
+
+  it('does not count depth jumps across hidden wrist samples', () => {
+    const detector = new PunchDetector();
+    const events = runScript([], 2000).flatMap((b) => {
+      const f = b.arms.left;
+      return detector.update({
+        ...b,
+        arms: {
+          ...b.arms,
+          left: {
+            ...f,
+            wristVisible: b.time < 400 || b.time > 650,
+            imageForward: f.imageForward + (b.time > 400 ? 0.7 : 0),
+            imageExtension: b.time > 400 ? 0.95 : f.imageExtension,
+          },
+        },
+      });
+    });
+    expect(events).toEqual([]);
+  });
 });

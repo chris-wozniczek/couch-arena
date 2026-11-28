@@ -62,6 +62,7 @@ export function cameraSetup(
   onCamera: (c: OpenCamera) => void,
   onDone: () => void,
   onBack: () => void,
+  autoContinue = false,
 ): Screen {
   const select = h('select', { 'aria-label': 'Camera' });
   const preview = h('canvas');
@@ -110,7 +111,7 @@ export function cameraSetup(
         h(
           'div',
           { class: 'small muted' },
-          'Stand ~2 m back so your head, shoulders, elbows and hands are inside the outline. The skeleton turns green when framing and distance are good (amber = adjust distance). Face a light source; avoid a bright window behind you.',
+          'Sit or stand about an arm’s length from your camera (0.6–1.2 m). Keep your head, shoulders and hands in view, with your hands up near your chin. Your legs do not need to be visible. Face a light source.',
         ),
       ),
     ),
@@ -166,7 +167,49 @@ export function cameraSetup(
     await mp.setModel(heavy && heavy.p90 <= 24 ? 'heavy' : 'full');
     benchBtn.disabled = false;
   });
-  cont.addEventListener('click', () => onDone());
+  let readySince: number | null = null;
+  let readyFrames = 0;
+  let advanceTimer: number | undefined;
+  const unsub = input.onUpdate((i, u) => {
+    if (i !== 0 || !input.mediapipe) return;
+    const f = u.features;
+    if (!f) {
+      framing = 'bad';
+      set(checks.body, 'bad', 'No one detected — step into frame');
+      set(checks.dist, '', 'Distance');
+    } else if (!f.valid) {
+      framing = 'bad';
+      set(checks.body, 'warn', 'Show head, shoulders & hands');
+      set(checks.dist, '', 'Distance');
+    } else {
+      framing = f.guardInFrame ? 'ok' : 'warn';
+      set(
+        checks.body,
+        f.guardInFrame ? 'ok' : 'warn',
+        f.guardInFrame
+          ? 'Upper body visible — hold guard'
+          : 'Upper body visible — bring hands up near your chin',
+      );
+      const frame = input.lastFrame;
+      const aspect = frame ? frame.width / frame.height : 16 / 9;
+      const d = estimateDistance(f.shoulderWidth, f.img.shoulderWidth, aspect);
+      set(
+        checks.dist,
+        f.img.shoulderWidth >= 0.1 ? 'ok' : 'warn',
+        f.img.shoulderWidth >= 0.1 ? `In range (~${d.toFixed(1)} m)` : 'Move a little closer',
+      );
+    }
+    guide.className = `frame-guide ${framing}`;
+    if (autoContinue && f?.guardInFrame && !benchBtn.disabled) {
+      readySince ??= f.time;
+      readyFrames++;
+      if (readyFrames >= 3 && f.time - readySince >= 800) advanceTimer ??= window.setTimeout(onDone);
+    } else {
+      readySince = null;
+      readyFrames = 0;
+    }
+  });
+  cont.addEventListener('click', onDone);
   if (!cam) void open();
   else {
     void refreshList();
@@ -175,7 +218,6 @@ export function cameraSetup(
 
   const timer = window.setInterval(() => {
     if (!alive) return;
-    const f = input.trackers[0].features;
     const lp = probe.sample(input.video);
     if (cam)
       set(
@@ -193,30 +235,6 @@ export function cameraSetup(
         st.backend === 'loading' ? '' : st.inferenceMs < 30 ? 'ok' : 'warn',
         `${st.backend} · ${st.inferenceMs.toFixed(1)} ms · ${st.fps.toFixed(0)} fps`,
       );
-    if (!input.trackers[0].present || !f) {
-      framing = 'bad';
-      set(checks.body, 'bad', 'No one detected — step into frame');
-      set(checks.dist, '', 'Distance');
-    } else {
-      set(
-        checks.body,
-        f.valid ? 'ok' : 'warn',
-        f.valid ? 'Upper body visible' : 'Show head, shoulders, elbows & hands',
-      );
-      const d = estimateDistance(f.shoulderWidth, f.img.shoulderWidth, 16 / 9);
-      const sw = f.img.shoulderWidth;
-      framing = !f.valid ? 'bad' : sw > 0.42 || sw < 0.13 ? 'warn' : 'ok';
-      set(
-        checks.dist,
-        sw > 0.42 ? 'bad' : sw < 0.13 ? 'warn' : 'ok',
-        sw > 0.42
-          ? 'Too close — step back'
-          : sw < 0.13
-            ? 'Too far — step closer'
-            : `Good distance (~${d.toFixed(1)} m)`,
-      );
-    }
-    guide.className = `frame-guide ${framing}`;
     if (lp)
       set(
         checks.light,
@@ -235,6 +253,8 @@ export function cameraSetup(
     dispose: () => {
       alive = false;
       clearInterval(timer);
+      clearTimeout(advanceTimer);
+      unsub();
       stopPreview();
     },
   };
@@ -244,7 +264,7 @@ export function cameraSetup(
 
 export function calibration(input: InputHub, slot: 0 | 1, onDone: () => void, onSkip: () => void): Screen {
   const preview = h('canvas');
-  const prompt = h('div', { class: 'prompt' }, 'Step back into position…');
+  const prompt = h('div', { class: 'prompt' }, 'Sit or stand comfortably with your hands up');
   const bars = CALIBRATION_PHASES.map(() => h('i'));
   const who = input.players === 2 ? `PLAYER ${slot + 1} ${slot === 0 ? '(LEFT)' : '(RIGHT)'} — ` : '';
   const el = h(
@@ -264,22 +284,23 @@ export function calibration(input: InputHub, slot: 0 | 1, onDone: () => void, on
       ),
     ),
   );
-  const stopPreview = livePreview(preview, input, { lanes: input.players === 2 });
+  let framing: keyof typeof FRAMING_COLORS = 'bad';
+  const stopPreview = livePreview(preview, input, {
+    lanes: input.players === 2,
+    color: () => FRAMING_COLORS[framing],
+  });
   const aspect = input.lastFrame ? input.lastFrame.width / input.lastFrame.height : 16 / 9;
   const cal = new Calibrator(aspect);
   let finished = false;
-  /** Short countdown so the player can step back from the keyboard into position. */
-  const startAt = performance.now() + 4000;
+  let finishTimer: number | undefined;
   const unsub = input.onUpdate((i, u) => {
-    if (i !== slot || finished || !u.features) return;
-    const wait = startAt - performance.now();
-    if (wait > 0) {
-      prompt.textContent = `Step back into position… ${Math.ceil(wait / 1000)}`;
-      return;
-    }
-    cal.push(u.features);
+    if (i !== slot || finished) return;
+    if (u.features) cal.push(u.features);
+    else cal.pause();
     const s = cal.state;
-    prompt.textContent = u.features.valid ? s.prompt : 'Show your whole upper body';
+    const ready = s.phase === 'punch' ? u.features?.valid : u.features?.guardInFrame;
+    framing = ready ? 'ok' : u.features?.valid ? 'warn' : 'bad';
+    prompt.textContent = u.features?.valid ? s.prompt : 'Show your head, shoulders and hands';
     const idx = CALIBRATION_PHASES.findIndex((p) => p.phase === s.phase);
     bars.forEach(
       (b, k) =>
@@ -291,13 +312,14 @@ export function calibration(input: InputHub, slot: 0 | 1, onDone: () => void, on
       saveProfile(slot, p);
       input.trackers[slot].setProfile(p);
       prompt.textContent = `Calibrated! Reach ${(p.armLength * 100).toFixed(0)} cm · ${p.stance}`;
-      setTimeout(onDone, 900);
+      finishTimer = window.setTimeout(onDone, 900);
     }
   });
   return {
     el,
     dispose: () => {
       unsub();
+      clearTimeout(finishTimer);
       stopPreview();
     },
   };

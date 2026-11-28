@@ -42,7 +42,7 @@ export interface PunchTuning {
 export const DEFAULT_TUNING: PunchTuning = {
   onsetFrac: 0.38,
   minOnset: 1.0,
-  straightForward: 0.5,
+  straightForward: 0.38,
   straightExtension: 0.62,
   hookLateral: 0.32,
   uppercutRise: 0.34,
@@ -57,6 +57,8 @@ interface Sample {
   wrist: Vec3;
   forward: number;
   extension: number;
+  imageForward: number;
+  imageExtension: number;
   elbowY: number;
   shoulderY: number;
 }
@@ -71,6 +73,7 @@ class ArmTracker {
   lowest: Sample | null = null;
   outermost: Sample | null = null;
   rearmost: Sample | null = null;
+  imageRearmost: Sample | null = null;
   peakSpeed = 0;
   peakForward = 0;
   lastFire = -1e9;
@@ -93,6 +96,16 @@ export class PunchDetector {
     this.arms = { left: new ArmTracker('left'), right: new ArmTracker('right') };
   }
 
+  interrupt(): void {
+    for (const a of Object.values(this.arms)) this.interruptArm(a);
+  }
+
+  private interruptArm(a: ArmTracker): void {
+    a.history.length = 0;
+    a.speed = 0;
+    if (a.phase === 'tracking') a.phase = 'ready';
+  }
+
   /** Current smoothed wrist speed (m/s) for UI/telemetry. */
   speed(hand: Hand): number {
     return this.arms[hand].speed;
@@ -107,6 +120,7 @@ export class PunchDetector {
     if (q.wrist.y < a.lowest!.wrist.y) a.lowest = q;
     if (q.wrist.x * inwardSign < a.outermost!.wrist.x * inwardSign) a.outermost = q;
     if (q.wrist.z < a.rearmost!.wrist.z) a.rearmost = q;
+    if (q.imageForward < a.imageRearmost!.imageForward) a.imageRearmost = q;
   }
 
   private leadHand(): Hand {
@@ -117,11 +131,7 @@ export class PunchDetector {
   update(b: BodyFeatures): PunchEvent[] {
     const out: PunchEvent[] = [];
     if (!b.valid) {
-      for (const h of ['left', 'right'] as const) {
-        const a = this.arms[h];
-        a.history.length = 0;
-        if (a.phase === 'tracking') a.phase = 'ready';
-      }
+      this.interrupt();
       return out;
     }
     for (const hand of ['left', 'right'] as const) {
@@ -133,6 +143,10 @@ export class PunchDetector {
 
   private updateArm(a: ArmTracker, b: BodyFeatures): PunchEvent | null {
     const f = b.arms[a.hand];
+    if (!f.wristVisible) {
+      this.interruptArm(a);
+      return null;
+    }
     const T = this.tuning;
     const L = this.profile.armLength;
     const s: Sample = {
@@ -140,6 +154,8 @@ export class PunchDetector {
       wrist: f.wrist,
       forward: f.forward,
       extension: f.extension,
+      imageForward: f.imageForward,
+      imageExtension: f.imageExtension,
       elbowY: f.elbow.y,
       shoulderY: f.shoulder.y,
     };
@@ -149,6 +165,7 @@ export class PunchDetector {
 
     // Velocity over a ~40 ms window (robust to single noisy frames).
     let ref = h[h.length - 2];
+    let cameraSpeed = 0;
     for (let i = h.length - 2; i >= 0; i--) {
       ref = h[i];
       if (s.t - h[i]!.t >= 40) break;
@@ -161,9 +178,14 @@ export class PunchDetector {
         z: (s.wrist.z - ref.wrist.z) / dt,
       };
       a.speed = Math.hypot(a.velocity.x, a.velocity.y, a.velocity.z);
+      cameraSpeed = ((s.imageForward - ref.imageForward) * this.profile.shoulderWidth) / dt;
     }
 
-    const onsetSpeed = Math.max(T.minOnset, T.onsetFrac * this.profile.punchSpeed);
+    const onsetSpeed = Math.max(
+      (T.minOnset * this.profile.shoulderWidth) / DEFAULT_PROFILE.shoulderWidth,
+      T.onsetFrac * this.profile.punchSpeed,
+    );
+    const motionSpeed = Math.max(a.speed, cameraSpeed);
 
     if (a.phase === 'fired') {
       a.peakForward = Math.max(a.peakForward, f.forward);
@@ -172,13 +194,14 @@ export class PunchDetector {
       const retracted =
         (f.forward < Math.max(T.rearmForward * L, this.profile.guardForward + 0.15 * L) ||
           f.forward < a.peakForward - T.rearmDrop * L) &&
-        a.speed < onsetSpeed * 1.2;
+        motionSpeed < onsetSpeed * 1.2 &&
+        (f.extension < T.straightExtension || f.imageExtension < T.straightExtension);
       if ((retracted && s.t - a.lastFire > T.cooldownMs) || s.t - a.lastFire > 900) a.phase = 'ready';
       return null;
     }
 
     if (a.phase === 'ready') {
-      if (a.speed > onsetSpeed && s.t - a.lastFire > T.cooldownMs) {
+      if (motionSpeed > onsetSpeed && s.t - a.lastFire > T.cooldownMs) {
         a.phase = 'tracking';
         // Onset = the most recent slow sample (start of the motion).
         let o = h[0]!;
@@ -190,20 +213,20 @@ export class PunchDetector {
         a.lowest = o;
         a.outermost = o;
         a.rearmost = o;
+        a.imageRearmost = o;
         for (const q of h) if (q.t >= o.t) this.trackExtremes(a, q);
-        a.peakSpeed = a.speed;
+        a.peakSpeed = motionSpeed;
       } else return null;
     }
 
     // tracking
-    a.peakSpeed = Math.max(a.peakSpeed, a.speed);
+    a.peakSpeed = Math.max(a.peakSpeed, motionSpeed);
     this.trackExtremes(a, s);
     const o = a.onset!;
     if (s.t - o.t > T.windowMs + 140) {
       a.phase = 'ready';
       return null;
     }
-    const G = this.profile.guardForward;
     const dir = (from: Sample): { d: Vec3; travel: number } => {
       const d = { x: s.wrist.x - from.wrist.x, y: s.wrist.y - from.wrist.y, z: s.wrist.z - from.wrist.z };
       return { d, travel: Math.hypot(d.x, d.y, d.z) || 1e-6 };
@@ -215,10 +238,16 @@ export class PunchDetector {
     const up = dir(a.lowest!);
     const hk = dir(a.outermost!);
     const inward = hk.d.x * inwardSign;
+    const cameraTravel = (s.imageForward - a.imageRearmost!.imageForward) * this.profile.shoulderWidth;
+    const unbends =
+      (s.extension > 0.48 && s.extension - o.extension > 0.18) ||
+      (s.imageExtension > 0.48 && s.imageExtension - o.imageExtension > 0.18);
     if (
-      st.d.z / st.travel > 0.55 &&
-      f.forward > Math.max(T.straightForward * L, G + 0.25 * L) &&
-      f.extension > T.straightExtension
+      (st.d.z / st.travel > 0.55 &&
+        st.d.z > 0.19 * L &&
+        f.forward > T.straightForward * L &&
+        f.extension > T.straightExtension) ||
+      (cameraTravel > 0.19 * L && cameraTravel > Math.hypot(st.d.x, st.d.y) && unbends)
     ) {
       type = a.hand === this.leadHand() ? 'jab' : 'cross';
     } else if (up.d.y / up.travel > 0.6 && up.d.y > T.uppercutRise * L && f.extension < 0.85) {

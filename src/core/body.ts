@@ -19,6 +19,10 @@ export interface ArmFeatures {
   extension: number;
   /** How far the wrist is in front of its own shoulder toward the camera (m). */
   forward: number;
+  /** Camera-estimated wrist depth relative to its shoulder, in image shoulder widths. */
+  imageForward: number;
+  imageExtension: number;
+  wristVisible: boolean;
   /** Straight-line shoulder→wrist distance divided by arm length (0..~1). */
   reach: number;
   /** Mean visibility of shoulder, elbow, wrist. */
@@ -31,6 +35,7 @@ export interface BodyFeatures {
   time: number;
   /** Whether enough of the upper body is visible to trust the features. */
   valid: boolean;
+  guardInFrame: boolean;
   arms: Record<Hand, ArmFeatures>;
   /** Head (nose) in body frame. */
   head: Vec3;
@@ -83,6 +88,12 @@ export function computeBodyFeatures(
       : pseudoWorld(lms, aspect, opts.shoulderWidthM ?? DEFAULT_SHOULDER_WIDTH_M);
   const origin = mid3(world[LM.leftShoulder]!, world[LM.rightShoulder]!);
   const minVis = opts.minVisibility ?? 0.5;
+  const n = lms[LM.nose]!;
+  const ls = lms[LM.leftShoulder]!;
+  const rs = lms[LM.rightShoulder]!;
+  const shoulderWidth = Math.hypot((ls.x - rs.x) * aspect, ls.y - rs.y);
+  const inFrame = (p: Landmark) => p.x >= 0.02 && p.x <= 0.98 && p.y >= 0.02 && p.y <= 0.98;
+  const imagePoint = (p: Landmark) => ({ x: p.x * aspect, y: p.y, z: p.z * aspect });
 
   const arm = (hand: Hand): ArmFeatures => {
     const ids = ARM[hand];
@@ -92,6 +103,10 @@ export function computeBodyFeatures(
     const ang = (angleAt(s, e, w) * 180) / Math.PI;
     const len = dist3(s, e) + dist3(e, w);
     const vis = (lms[ids.shoulder]!.visibility + lms[ids.elbow]!.visibility + lms[ids.wrist]!.visibility) / 3;
+    const si = lms[ids.shoulder]!;
+    const ei = lms[ids.elbow]!;
+    const wi = lms[ids.wrist]!;
+    const imageAngle = (angleAt(imagePoint(si), imagePoint(ei), imagePoint(wi)) * 180) / Math.PI;
     return {
       shoulder: s,
       elbow: e,
@@ -99,6 +114,9 @@ export function computeBodyFeatures(
       elbowAngle: ang,
       extension: clamp((ang - 60) / 110),
       forward: w.z - s.z,
+      imageForward: ((si.z - wi.z) * aspect) / Math.max(0.02, shoulderWidth),
+      imageExtension: clamp((imageAngle - 60) / 110),
+      wristVisible: wi.visibility >= 0.25 && inFrame(wi),
       reach: len > 1e-4 ? dist3(s, w) / len : 0,
       visibility: vis,
       wristImg: { x: lms[ids.wrist]!.x, y: lms[ids.wrist]!.y },
@@ -114,21 +132,30 @@ export function computeBodyFeatures(
       dist3(right.elbow, right.wrist)) /
     2;
 
-  const n = lms[LM.nose]!;
-  const ls = lms[LM.leftShoulder]!;
-  const rs = lms[LM.rightShoulder]!;
   const lh = lms[LM.leftHip]!;
   const rh = lms[LM.rightHip]!;
   const hipsVisible = lh.visibility > minVis && rh.visibility > minVis;
   const shoulderMid = { x: ((ls.x + rs.x) / 2) * aspect, y: (ls.y + rs.y) / 2 };
-  const shoulderWidth = Math.hypot((ls.x - rs.x) * aspect, ls.y - rs.y);
   const coreVis = Math.min(n.visibility, ls.visibility, rs.visibility);
+  const valid = coreVis > minVis && shoulderWidth > 0.02 && [n, ls, rs].every(inFrame);
+  const guardInFrame =
+    valid &&
+    shoulderWidth >= 0.1 &&
+    left.wristVisible &&
+    right.wristVisible &&
+    [left, right].every(
+      ({ wristImg: w }) =>
+        w.y < (ls.y + rs.y) / 2 + 0.2 * shoulderWidth &&
+        w.y > n.y - 0.3 * shoulderWidth &&
+        Math.abs((w.x - n.x) * aspect) < 0.95 * shoulderWidth,
+    );
   const xs = [ls.x, rs.x, n.x];
   if (hipsVisible) xs.push(lh.x, rh.x);
 
   return {
     time,
-    valid: coreVis > minVis && shoulderWidth > 0.02,
+    valid,
+    guardInFrame,
     arms: { left, right },
     head: toBody(world[LM.nose]!, origin),
     img: {

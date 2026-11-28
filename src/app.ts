@@ -353,6 +353,7 @@ export class App {
           () => resolve(true),
           needCal || !this.cam,
           () => resolve(false),
+          true,
         ),
       );
       if (!ok) return false;
@@ -362,7 +363,12 @@ export class App {
     return true;
   }
 
-  private setupCamera(done: () => void, calibrate: boolean, cancel: () => void = () => this.toMenu()): void {
+  private setupCamera(
+    done: () => void,
+    calibrate: boolean,
+    cancel: () => void = () => this.toMenu(),
+    autoContinue = false,
+  ): void {
     this.hudRoot.classList.add('hidden');
     this.show(
       screens.cameraSetup(
@@ -371,6 +377,7 @@ export class App {
         (c) => (this.cam = c),
         () => (calibrate ? this.calibrate(0, done) : done()),
         cancel,
+        autoContinue,
       ),
     );
   }

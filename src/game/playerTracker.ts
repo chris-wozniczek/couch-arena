@@ -61,11 +61,13 @@ export class PlayerTracker {
     this.aspect = aspect;
     if (!pose) {
       if (t - this.lastSeen > 600) this.features = null;
+      this.punch.interrupt();
       return { features: null, punches: [], defense: this.defense.state, defenseKind: this.defense.kind() };
     }
     if (t - this.lastSeen > 500) {
       this.fImg.reset();
       this.fWorld.reset();
+      this.punch.interrupt();
     }
     this.lastSeen = t;
     this.seenAt = performance.now();
@@ -77,7 +79,7 @@ export class PlayerTracker {
     this.lastPose = filtered;
     const f = computeBodyFeatures(filtered, t, aspect, { shoulderWidthM: this.profile.shoulderWidth });
     this.features = f;
-    const punches = f.valid ? this.punch.update(f) : [];
+    const punches = this.punch.update(f);
     const defense = f.valid ? this.defense.update(f) : this.defense.state;
     return { features: f, punches, defense, defenseKind: defenseKind(defense) };
   }

@@ -94,7 +94,7 @@ The cloud VM only verifies correctness. Real latency and performance have to be 
 
 1. Open **Camera setup**. Check that the resolution/fps line reads 1280×720 @ 60 (or 1920×1080 @ 30), and that an iPhone shows up as _Continuity Camera_ in the picker if you have one.
 2. Click **Benchmark HEAVY vs FULL** and note both p50/p90. Auto should choose HEAVY if its p90 is ≤ 24 ms.
-3. Complete the 10 s calibration standing about 2 m back, with your upper body in the frame guide.
+3. Sit or stand about 0.6–1.2 m from the camera with your head, shoulders and hands in view. Hold your guard to start pre-fight calibration hands-free.
 4. Press **D** in a fight. Render should hold your display rate (60/120), and tracking should run at about 30–60 fps. Note the inference ms and the capture→result time.
 5. Use the **Flash test**: punch as soon as the screen flashes. The flash→punch number includes your reaction time (~200 ms), so compare it against a normal reaction test. The perceived gloves-follow-hands lag should feel under 100 ms.
 6. Punch recognition: throw 10 each of jab, cross, hooks and uppercuts. Watch the hit feed for misclassifications and false positives while you are just moving around.

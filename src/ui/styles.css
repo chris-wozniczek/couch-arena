@@ -987,7 +987,7 @@ table.lb td.rank {
 
 .frame-guide {
   position: absolute;
-  inset: 6% 22%;
+  inset: 3% 5%;
   border: 2px dashed rgba(255, 255, 255, 0.35);
   border-radius: 40% 40% 12px 12px;
   pointer-events: none;
