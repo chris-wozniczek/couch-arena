@@ -42,9 +42,9 @@ export const AI_PROFILES: Record<'rookie' | 'contender' | 'champion' | 'legend',
   contender: {
     id: 'contender',
     name: 'Iron Ivan',
-    aggression: 0.7,
-    windupMs: 560,
-    defense: 0.32,
+    aggression: 0.9,
+    windupMs: 510,
+    defense: 0.43,
     guardiness: 0.5,
     maxCombo: 3,
     damageScale: 0.95,
@@ -53,9 +53,9 @@ export const AI_PROFILES: Record<'rookie' | 'contender' | 'champion' | 'legend',
   champion: {
     id: 'champion',
     name: 'Champ "Cobra" Cole',
-    aggression: 1.0,
-    windupMs: 440,
-    defense: 0.45,
+    aggression: 1.1,
+    windupMs: 420,
+    defense: 0.52,
     guardiness: 0.62,
     maxCombo: 4,
     damageScale: 1.15,
@@ -98,7 +98,7 @@ const COMBOS: ReadonlyArray<ReadonlyArray<[PunchType, Target]>> = [
   ],
   [
     ['jab', 'head'],
-    ['hook', 'head'],
+    ['haymaker', 'head'],
   ],
   [
     ['cross', 'head'],
@@ -111,7 +111,7 @@ const COMBOS: ReadonlyArray<ReadonlyArray<[PunchType, Target]>> = [
   ],
   [
     ['hook', 'body'],
-    ['hook', 'head'],
+    ['haymaker', 'head'],
   ],
   [
     ['jab', 'head'],
@@ -146,6 +146,8 @@ export class OpponentAI {
   stepX = 0;
   private queue: Array<[PunchType, Target]> = [];
   private nextThink = 0;
+  private nextStep = 0;
+  private counter: [PunchType, Target] | null = null;
   private rng: Rng;
   private lead: Hand = 'left';
 
@@ -159,6 +161,10 @@ export class OpponentAI {
   reset(now: number): void {
     this.action = { kind: 'idle', start: now, end: now };
     this.queue = [];
+    this.counter = null;
+    this.stepX = 0;
+    this.nextStep = now + 350;
+    this.guardUp = true;
     this.nextThink = now + 1200;
   }
 
@@ -178,7 +184,8 @@ export class OpponentAI {
   }
 
   private startPunch(now: number, type: PunchType, target: Target, windupScale = 1): void {
-    const w = this.profile.windupMs * windupScale * (type === 'jab' ? 0.8 : type === 'cross' ? 1 : 1.12);
+    const tempo = type === 'jab' ? 0.8 : type === 'cross' ? 1 : type === 'haymaker' ? 1.36 : 1.12;
+    const w = this.profile.windupMs * windupScale * tempo;
     this.action = {
       kind: 'windup',
       start: now,
@@ -194,14 +201,22 @@ export class OpponentAI {
     const { now, self } = ctx;
     const a = this.action;
     if (self.down) {
-      if (a.kind !== 'down') this.action = { kind: 'down', start: now, end: now + 1e9 };
+      if (a.kind !== 'down') {
+        this.action = { kind: 'down', start: now, end: now + 1e9 };
+        this.queue = [];
+        this.counter = null;
+      }
       return null;
     }
     if (a.kind === 'down') this.action = { kind: 'idle', start: now, end: now };
 
     if (a.kind === 'windup' && now >= a.end) {
       const p = a.punch!;
-      this.action = { kind: 'recover', start: now, end: now + 180 + this.rng.range(0, 120) };
+      this.action = {
+        kind: 'recover',
+        start: now,
+        end: now + (p.type === 'haymaker' ? 310 : 175) + this.rng.range(0, 100),
+      };
       return {
         hand: p.hand,
         type: p.type,
@@ -215,14 +230,21 @@ export class OpponentAI {
       (a.kind === 'recover' || a.kind === 'defend' || a.kind === 'hurt' || a.kind === 'taunt') &&
       now >= a.end
     ) {
-      if (a.kind === 'recover' && this.queue.length) {
-        const [t, tg] = this.queue.shift()!;
-        this.startPunch(now, t, tg, 0.75);
+      const followUp = a.kind === 'recover' ? this.queue.shift() : a.kind === 'defend' ? this.counter : null;
+      this.counter = null;
+      if (followUp && self.stamina > 16) {
+        this.startPunch(now, followUp[0], followUp[1], a.kind === 'defend' ? 0.52 : 0.75);
         return null;
       }
+      this.queue = [];
       this.action = { kind: 'idle', start: now, end: now };
     }
 
+    if ((this.action.kind === 'idle' || this.action.kind === 'recover') && now >= this.nextStep) {
+      const side = this.stepX === 0 ? (this.rng.chance(0.5) ? -1 : 1) : -Math.sign(this.stepX);
+      this.stepX = side * this.rng.range(0.18, 0.39);
+      this.nextStep = now + this.rng.range(730, 1200) / Math.sqrt(this.profile.aggression);
+    }
     if (this.action.kind === 'idle' && now >= this.nextThink) this.think(ctx);
     return null;
   }
@@ -230,15 +252,27 @@ export class OpponentAI {
   private think(ctx: AiContext): void {
     const { now, self } = ctx;
     const P = this.profile;
-    this.nextThink = now + this.rng.range(250, 550);
+    this.nextThink = now + this.rng.range(220, 420);
     this.guardUp = this.rng.chance(P.guardiness);
-    if (this.rng.chance(0.35)) this.stepX = this.rng.range(-0.35, 0.35);
     const tired = self.stamina < 25;
-    const opening = ctx.playerDefense === 'none' ? 1.4 : 1;
-    const pAttack = ((P.aggression * 0.4 * opening) / (tired ? 2.5 : 1)) * (self.stamina > 10 ? 1 : 0);
+    const opening = ctx.playerDefense === 'none' ? 1.25 : 1;
+    const pAttack = ((P.aggression * 0.7 * opening) / (tired ? 2.5 : 1)) * (self.stamina > 10 ? 1 : 0);
     if (this.rng.chance(pAttack)) {
       const maxIdx = Math.min(COMBOS.length - 1, 1 + P.maxCombo * 2);
-      const combo = COMBOS[this.rng.int(0, maxIdx)]!.slice(0, P.maxCombo);
+      const combo = COMBOS[this.rng.int(0, maxIdx)]!.slice(0, P.maxCombo).map(
+        ([type, target], i): [PunchType, Target] => [
+          type,
+          (ctx.playerDefense === 'highGuard' ||
+            ctx.playerDefense === 'duck' ||
+            ctx.playerDefense.startsWith('slip')) &&
+          type !== 'uppercut' &&
+          i === 0
+            ? 'body'
+            : ctx.playerDefense === 'bodyGuard' && i === 0
+              ? 'head'
+              : target,
+        ],
+      );
       const [first, ...rest] = combo;
       this.queue = rest.map((c) => [c[0], c[1]]);
       this.startPunch(now, first![0], first![1]);
@@ -254,20 +288,27 @@ export class OpponentAI {
   reactToPunch(p: PunchEvent, now: number, self: Fighter): DefenseKind {
     const a = this.action;
     const committed = a.kind === 'windup' && a.end - now < 160;
-    if (a.kind === 'hurt' || a.kind === 'down' || committed)
+    if (a.kind === 'hurt' || a.kind === 'down' || a.kind === 'defend' || committed)
       return a.kind === 'windup' ? 'none' : this.defenseNow(now);
     const fatigue = 0.6 + 0.4 * (self.stamina / 100);
     // Faster punches are harder to read.
     const readability = clamp(1.25 - 0.35 * p.power, 0.55, 1.1);
     if (this.rng.chance(this.profile.defense * fatigue * readability)) {
       let d: DefenseKind;
-      if (p.type === 'hook') d = p.target === 'head' ? 'duck' : 'guard';
-      else if (p.type === 'uppercut') d = this.rng.chance(0.5) ? 'slipLeft' : 'guard';
-      else
-        d =
-          p.target === 'head' ? this.rng.pick(['slipLeft', 'slipRight', 'guard', 'duck'] as const) : 'guard';
-      if (a.kind === 'windup') this.queue = [];
-      this.action = { kind: 'defend', start: now, end: now + 420, defense: d };
+      if (p.target === 'body') d = 'bodyGuard';
+      else if (p.type === 'hook' || p.type === 'haymaker') d = 'duck';
+      else if (p.type === 'uppercut') d = this.rng.chance(0.5) ? 'slipLeft' : 'highGuard';
+      else d = this.rng.pick(['slipLeft', 'slipRight', 'highGuard', 'duck'] as const);
+      this.queue = [];
+      const evade = d === 'duck' || d === 'slipLeft' || d === 'slipRight';
+      this.counter = this.rng.chance(this.profile.defense * (evade ? 1.6 : 0.8))
+        ? d === 'duck'
+          ? ['uppercut', 'head']
+          : d === 'bodyGuard'
+            ? ['cross', 'head']
+            : ['hook', 'body']
+        : null;
+      this.action = { kind: 'defend', start: now, end: now + (this.counter ? 185 : 420), defense: d };
       return d;
     }
     return this.defenseNow(now);
@@ -275,6 +316,7 @@ export class OpponentAI {
 
   onHit(now: number, heavy: boolean): void {
     this.queue = [];
+    this.counter = null;
     this.action = { kind: 'hurt', start: now, end: now + (heavy ? 520 : 300), heavy };
     this.nextThink = Math.max(this.nextThink, now + (heavy ? 700 : 350));
   }

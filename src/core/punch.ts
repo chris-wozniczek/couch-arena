@@ -258,14 +258,21 @@ export class PunchDetector {
       s.elbowY > s.shoulderY - 0.22 &&
       f.extension > 0.25
     ) {
-      type = 'hook';
+      const outsideShoulder = (f.shoulder.x - a.outermost!.wrist.x) * inwardSign;
+      type = outsideShoulder > 0.57 * L ? 'haymaker' : 'hook';
     }
     if (!type) return null;
 
     a.phase = 'fired';
     a.lastFire = s.t;
     a.peakForward = f.forward;
-    const target: Target = f.wrist.y < -0.28 ? 'body' : 'head';
+    const shoulderWidth = this.profile.shoulderWidth;
+    const crouched = b.img.nose.y - this.profile.neutralNose.y > 0.35 * b.img.shoulderWidth;
+    const target: Target =
+      f.wrist.y < -(crouched ? 0.29 : 0.43) * shoulderWidth &&
+      (type !== 'uppercut' || f.wrist.y < -0.43 * shoulderWidth)
+        ? 'body'
+        : 'head';
     return {
       hand: a.hand,
       type,

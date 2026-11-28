@@ -429,7 +429,7 @@ export class Boxer {
     const side = h.hand === 'left' ? 'R' : 'L';
     if (h.target === 'body') return `ribs${side}`;
     if (h.type === 'uppercut') return 'mouth';
-    if (h.type === 'hook') return `cheek${side}`;
+    if (h.type === 'hook' || h.type === 'haymaker') return `cheek${side}`;
     return `eye${side}`;
   }
 
@@ -611,7 +611,7 @@ export class Boxer {
   /** Physical hit reaction + bruising, shaped by punch type, side and target. */
   hit(h: HitSpec): void {
     const k = h.strength * (h.blocked ? 0.3 : 1);
-    if (h.blocked) this.guardKnock.kick(3 + h.strength * 4);
+    if (h.blocked) this.guardKnock.kick(3 + h.strength * 6);
     // +1 = the head/torso turns toward this boxer's left (away from the attacker's right hand).
     const side = h.hand === 'left' ? -1 : 1;
     if (!h.blocked && !this.isDown) {
@@ -620,10 +620,11 @@ export class Boxer {
       this.reactionStrength = k;
     }
     if (h.target === 'head' && !h.blocked) {
-      if (h.type === 'hook') {
-        this.headYaw.kick(side * 14 * k);
-        this.headRoll.kick(side * 7 * k);
-        this.torsoTwist.kick(side * 3.5 * k);
+      if (h.type === 'hook' || h.type === 'haymaker') {
+        const turn = h.type === 'haymaker' ? 1.35 : 1;
+        this.headYaw.kick(side * 14 * k * turn);
+        this.headRoll.kick(side * 7 * k * turn);
+        this.torsoTwist.kick(side * 3.5 * k * turn);
       } else if (h.type === 'uppercut') {
         this.headPitch.kick(-16 * k);
         this.torsoFold.kick(-2.5 * k);

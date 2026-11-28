@@ -17,7 +17,7 @@ import { AiAnimator } from '../../render/animators';
 import type { Clip } from '../../ui/recorder';
 import { FightHud } from '../../ui/hud';
 import type { GameContext, Mode } from '../context';
-import { boxerImpact, playerImpact, PUNCH_LABEL, RESULT_LABEL } from '../feel';
+import { boxerImpact, playerImpact, punchLabel, RESULT_LABEL } from '../feel';
 import type { FrameInfo } from '../world';
 
 const TRAVEL_MS = 90;
@@ -120,7 +120,7 @@ export class SingleMode implements Mode {
       const r = resolvePunch(this.player, this.cpu, p, defense, sf, now, 1 / this.opts.profile.toughness);
       boxerImpact(this.ctx, world.opponent, p, r);
       this.hud.chip(
-        `${PUNCH_LABEL[p.type]} · ${RESULT_LABEL[r.result]}`,
+        `${punchLabel(p)} · ${RESULT_LABEL[r.result]}`,
         r.result === 'landed' ? 'landed' : r.result === 'blocked' ? 'blocked' : 'evaded',
       );
       if (r.result === 'landed') {
@@ -134,7 +134,7 @@ export class SingleMode implements Mode {
 
   private aiPunch(e: PunchEvent, now: number): void {
     const sf = this.cpu.throwPunch(e);
-    const def = this.history.bestAround(now, DEFENSE_GRACE_MS);
+    const def = this.history.bestAround(now, DEFENSE_GRACE_MS, e);
     const r = resolvePunch(
       this.cpu,
       this.player,
@@ -148,9 +148,9 @@ export class SingleMode implements Mode {
     if (r.result === 'slipped' || r.result === 'ducked')
       this.hud.chip(`${RESULT_LABEL[r.result]}!`, 'evaded');
     else if (r.result === 'blocked') {
-      this.hud.chip('Blocked', 'blocked');
+      this.hud.chip(`Blocked · ${punchLabel(e)}`, 'blocked');
       this.hud.blocked();
-    }
+    } else this.hud.chip(`Opponent · ${punchLabel(e)}`, 'landed');
     this.handle(this.match.recordDamage(1, r.damage));
   }
 
@@ -263,7 +263,7 @@ export class SingleMode implements Mode {
     // Opponent animation + footwork.
     const pose = this.anim.update(this.ai.action, now, f.dt, this.ai.guardUp);
     world.opponent.pose = pose;
-    this.stepX += (this.ai.stepX * 0.6 - this.stepX) * Math.min(1, f.dt * 2);
+    this.stepX += (this.ai.stepX - this.stepX) * Math.min(1, f.dt * 4);
     world.opponent.root.position.x = this.stepX;
     world.opponent.lookAt(this.demo ? this.demoOpponent : world.camera.position);
     // First-person gloves + head from tracking (with latency-hiding prediction).
@@ -305,6 +305,8 @@ export class SingleMode implements Mode {
 const DEF_LABEL: Record<DefenseKind, string> = {
   none: '',
   guard: 'Guard',
+  highGuard: 'High guard',
+  bodyGuard: 'Body guard',
   slipLeft: 'Slip ◀',
   slipRight: 'Slip ▶',
   duck: 'Duck',

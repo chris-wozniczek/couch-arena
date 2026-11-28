@@ -40,6 +40,15 @@ describe('PunchDetector', () => {
     expect(ev.map((e) => e.type)).toEqual(['jab', 'cross', 'hook']);
   });
 
+  it('distinguishes a wide haymaker and a low body cross', () => {
+    expect(
+      detect([['leadHook', 300]], 1200, { hookWidth: 0.52 }).map(({ type, target }) => [type, target]),
+    ).toEqual([['haymaker', 'head']]);
+    expect(
+      detect([['cross', 300]], 1200, { straightDrop: 0.27 }).map(({ type, target }) => [type, target]),
+    ).toEqual([['cross', 'body']]);
+  });
+
   it('mirrors hands for southpaw', () => {
     const d = new PunchDetector({ ...new PunchDetector().profile, stance: 'southpaw' });
     const ev = runScript([['jab', 300]], 1200, { stance: 'southpaw' }).flatMap((b) => d.update(b));

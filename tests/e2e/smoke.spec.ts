@@ -2,7 +2,13 @@ import { expect, test, type Page } from '@playwright/test';
 
 /** Minimal view of the debug handle `main.ts` exposes on `window`. */
 interface ArenaWindow {
-  couchArena: { mode?: { player?: { stats: { thrown: number } } } };
+  couchArena: {
+    mode?: {
+      player?: { stats: { thrown: number; blocked: number } };
+      cpu?: { stats: { thrown: number } };
+      ai?: { stepX: number };
+    };
+  };
 }
 
 function trackErrors(page: Page): string[] {
@@ -36,6 +42,16 @@ test('menu → single-player fight with synthetic keyboard input', async ({ page
     await page.waitForTimeout(600);
   }
   expect(await thrown()).toBeGreaterThan(0);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const mode = (window as unknown as ArenaWindow).couchArena.mode;
+          return Boolean(mode?.cpu?.stats.thrown && mode.ai?.stepX && mode.player?.stats.blocked);
+        }),
+      { timeout: 55_000 },
+    )
+    .toBe(true);
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('menu-fight')).toBeVisible();
   expect(errors).toEqual([]);
@@ -47,5 +63,6 @@ test('fake camera: MediaPipe detects the boxer in the recorded clip', async ({ p
   await expect(page.getByTestId('menu-camera-setup')).toBeVisible({ timeout: 90_000 });
   await page.getByTestId('menu-camera-setup').click();
   await expect(page.getByText(/Upper body visible|Show head, shoulders/)).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText(/Upper body visible/)).toBeVisible({ timeout: 90_000 });
   expect(errors).toEqual([]);
 });

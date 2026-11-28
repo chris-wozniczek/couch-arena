@@ -12,7 +12,7 @@ export function boxerImpact(ctx: GameContext, victim: Boxer, p: PunchEvent, r: R
   }
   const blocked = r.result === 'blocked';
   victim.hit({ type: p.type, hand: p.hand, target: p.target, strength: r.impact, blocked });
-  ctx.sound.impact(p.type, blocked ? 0.5 : 0.6 + r.impact * 0.5, blocked);
+  ctx.sound.impact(p.type, blocked ? 0.62 + r.impact * 0.25 : 0.6 + r.impact * 0.5, blocked);
   if (!blocked) {
     ctx.world.hitStop(40 + r.impact * 70);
     ctx.world.shake(0.006 + r.impact * 0.02);
@@ -28,16 +28,14 @@ export function playerImpact(ctx: GameContext, p: PunchEvent, r: Resolution): vo
     return;
   }
   const blocked = r.result === 'blocked';
-  ctx.sound.impact(p.type, blocked ? 0.55 : 0.8 + r.impact * 0.4, blocked);
+  ctx.sound.impact(p.type, blocked ? 0.65 + r.impact * 0.25 : 0.8 + r.impact * 0.4, blocked);
   ctx.world.shake(blocked ? 0.01 : 0.025 + r.impact * 0.04);
-  if (blocked) ctx.world.gloves.absorb(PUNCH_POWER[p.type]);
+  if (blocked) ctx.world.gloves.absorb(r.impact);
   if (!blocked) {
     ctx.world.hitStop(50 + r.impact * 60);
     ctx.world.impactFx(r.impact, true);
   }
 }
-
-const PUNCH_POWER: Record<PunchEvent['type'], number> = { jab: 0.3, cross: 0.6, hook: 0.9, uppercut: 1 };
 
 export const RESULT_LABEL: Record<Resolution['result'], string> = {
   landed: 'Landed',
@@ -46,9 +44,13 @@ export const RESULT_LABEL: Record<Resolution['result'], string> = {
   ducked: 'Ducked',
 };
 
-export const PUNCH_LABEL: Record<PunchEvent['type'], string> = {
+const PUNCH_LABEL: Record<PunchEvent['type'], string> = {
   jab: 'Jab',
   cross: 'Cross',
   hook: 'Hook',
+  haymaker: 'Haymaker',
   uppercut: 'Uppercut',
 };
+
+export const punchLabel = (p: PunchEvent): string =>
+  p.target === 'body' ? `Body ${PUNCH_LABEL[p.type].toLowerCase()}` : PUNCH_LABEL[p.type];

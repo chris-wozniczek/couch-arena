@@ -12,7 +12,7 @@ import { trackedPose } from '../../render/animators';
 import type { Boxer } from '../../render/boxer';
 import { FightHud } from '../../ui/hud';
 import type { GameContext, Mode } from '../context';
-import { boxerImpact, PUNCH_LABEL, RESULT_LABEL } from '../feel';
+import { boxerImpact, punchLabel, RESULT_LABEL } from '../feel';
 import type { FrameInfo } from '../world';
 import { wait } from './single';
 
@@ -140,11 +140,11 @@ export class LocalTwoPlayerMode implements Mode {
       const { from, p, sf } = this.pending.shift()!;
       if (!this.match.fighting) continue;
       const to = (1 - from) as 0 | 1;
-      const def = this.hist[to].bestAround(now, GRACE_MS);
+      const def = this.hist[to].bestAround(now, GRACE_MS, p);
       const r = resolvePunch(this.fighters[from], this.fighters[to], p, def, sf, now);
       boxerImpact(this.ctx, this.boxer(to), p, r);
       this.hud.chip(
-        `P${from + 1} ${PUNCH_LABEL[p.type]} · ${RESULT_LABEL[r.result]}`,
+        `P${from + 1} ${punchLabel(p)} · ${RESULT_LABEL[r.result]}`,
         r.result === 'landed' ? 'landed' : r.result === 'blocked' ? 'blocked' : 'evaded',
       );
       if (r.result === 'landed') this.hud.combo(from, r.combo);

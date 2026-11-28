@@ -6,7 +6,7 @@
  * - The host owns the match clock/phases (knockdowns, counts, rounds, result) and broadcasts `phase`.
  * - Pose snapshots at 30 Hz on the unreliable channel drive the remote boxer (with a playout buffer).
  */
-import { DAMAGE_PACE, Fighter, resolvePunch } from '../../core/combat';
+import { Fighter, hitImpact, resolvePunch } from '../../core/combat';
 import type { Resolution } from '../../core/combat';
 import { Match } from '../../core/match';
 import type { MatchEvent, MatchPhase } from '../../core/match';
@@ -15,6 +15,7 @@ import {
   DefenseHistory,
   encodeDefense,
   PROTOCOL_VERSION,
+  punchTypeForPeer,
   reconcileImpact,
   SnapshotBuffer,
 } from '../../core/netcode';
@@ -24,7 +25,7 @@ import { snapshotPose } from '../../render/animators';
 import { FightHud } from '../../ui/hud';
 import type { PeerLink } from '../../net/peer';
 import type { GameContext, Mode } from '../context';
-import { boxerImpact, playerImpact, PUNCH_LABEL, RESULT_LABEL } from '../feel';
+import { boxerImpact, playerImpact, punchLabel, RESULT_LABEL } from '../feel';
 import type { FrameInfo } from '../world';
 import { wait } from './single';
 
@@ -57,6 +58,7 @@ export class OnlineMode implements Mode {
   private lastPing = 0;
   private lastState = 0;
   private helloSeen = false;
+  private peerVersion = 1;
   private downSince = 0;
   private finished = false;
   private guardSince = 0;
@@ -126,6 +128,7 @@ export class OnlineMode implements Mode {
         this.snaps.push(m, now);
         break;
       case 'hello':
+        this.peerVersion = m.v;
         this.them.name = m.name;
         this.hud.setNames([this.myName, m.name]);
         if (!this.helloSeen) {
@@ -293,13 +296,14 @@ export class OnlineMode implements Mode {
     this.me.throwPunch(p);
     this.ctx.sound.whoosh(p.speed / 5);
     const id = ++this.punchId;
-    this.inflight.set(id, p);
+    const wireType = punchTypeForPeer(p.type, this.peerVersion);
+    this.inflight.set(id, { ...p, type: wireType });
     this.link.send({
       t: 'punch',
       id,
       ts: p.time,
       hand: p.hand,
-      type: p.type,
+      type: wireType,
       target: p.target,
       power: Math.min(1.5, p.power),
       speed: Math.min(19.9, p.speed),
@@ -309,14 +313,14 @@ export class OnlineMode implements Mode {
   /** Defender side: lag-compensated resolution against my own defense history. */
   private onTheirPunch(p: PunchEvent, id: number, now: number): void {
     if (this.phase !== 'fight') return;
-    const { defense } = reconcileImpact(p.time, this.clock, this.history, now);
+    const { defense } = reconcileImpact(p.time, this.clock, this.history, now, undefined, p);
     const sf = 0.45 + 0.55 * (this.them.stamina / 100);
     const r = resolvePunch(this.them, this.me, { ...p, time: now }, defense, sf, now);
     playerImpact(this.ctx, p, r);
     if (r.result === 'slipped' || r.result === 'ducked')
       this.hud.chip(`${RESULT_LABEL[r.result]}!`, 'evaded');
     else if (r.result === 'blocked') {
-      this.hud.chip('Blocked', 'blocked');
+      this.hud.chip(`Blocked · ${punchLabel(p)}`, 'blocked');
       this.hud.blocked();
     }
     this.link.send({
@@ -341,7 +345,7 @@ export class OnlineMode implements Mode {
       damage: m.damage,
       combo: m.combo,
       counter: false,
-      impact: Math.min(1, Math.max(m.result === 'blocked' ? 0.05 : 0.2, m.damage / (12 * DAMAGE_PACE))),
+      impact: hitImpact(p.type, m.damage, m.result),
     };
     if (m.result === 'landed') {
       this.me.stats.landed++;
@@ -352,7 +356,7 @@ export class OnlineMode implements Mode {
     this.me.stats.damageDealt += m.damage;
     boxerImpact(this.ctx, this.ctx.world.opponent, p, r);
     this.hud.chip(
-      `${PUNCH_LABEL[p.type]} · ${RESULT_LABEL[m.result]}`,
+      `${punchLabel(p)} · ${RESULT_LABEL[m.result]}`,
       m.result === 'landed' ? 'landed' : m.result === 'blocked' ? 'blocked' : 'evaded',
     );
     if (this.isHost) this.handleHost(this.match!.recordDamage(0, m.damage));

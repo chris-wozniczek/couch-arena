@@ -128,11 +128,11 @@ export class Sound {
     const t = ctx.currentTime;
     const o = ctx.createOscillator();
     o.type = 'sine';
-    const base = blocked ? 180 : type === 'jab' ? 120 : 90;
+    const base = blocked ? 210 : type === 'jab' ? 120 : type === 'haymaker' ? 70 : 90;
     o.frequency.setValueAtTime(base * 1.8, t);
     o.frequency.exponentialRampToValueAtTime(base * 0.5, t + 0.12);
     const og = ctx.createGain();
-    og.gain.setValueAtTime(0.9 * strength, t);
+    og.gain.setValueAtTime((blocked ? 0.48 : 0.9) * strength, t);
     og.gain.exponentialRampToValueAtTime(0.001, t + (blocked ? 0.1 : 0.22));
     o.connect(og).connect(this.master);
     o.start(t);
@@ -140,9 +140,9 @@ export class Sound {
     const n = this.src();
     const f = ctx.createBiquadFilter();
     f.type = blocked ? 'highpass' : 'lowpass';
-    f.frequency.value = blocked ? 1800 : 2600;
+    f.frequency.value = blocked ? 2100 : 2600;
     const ng = ctx.createGain();
-    ng.gain.setValueAtTime(0.8 * strength, t);
+    ng.gain.setValueAtTime((blocked ? 1.15 : 0.8) * strength, t);
     ng.gain.exponentialRampToValueAtTime(0.001, t + (blocked ? 0.06 : 0.09));
     n.connect(f).connect(ng).connect(this.master);
     n.start(t, Math.random());

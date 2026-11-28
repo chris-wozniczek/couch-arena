@@ -25,6 +25,7 @@ export function punchNumber(p: Pick<PunchEvent, 'type' | 'hand'>, stance: Stance
     case 'cross':
       return 2;
     case 'hook':
+    case 'haymaker':
       return isLead ? 3 : 4;
     case 'uppercut':
       return isLead ? 5 : 6;
@@ -95,7 +96,7 @@ export class FitnessSession {
   private now = 0;
   stats: FitnessStats = {
     punches: 0,
-    byType: { jab: 0, cross: 0, hook: 0, uppercut: 0 },
+    byType: { jab: 0, cross: 0, hook: 0, haymaker: 0, uppercut: 0 },
     peakSpeed: 0,
     speedSum: 0,
     combosCalled: 0,

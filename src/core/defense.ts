@@ -23,32 +23,29 @@ export interface DefenseTuning {
 export const DEFAULT_DEFENSE_TUNING: DefenseTuning = {
   slipEnter: 0.42,
   slipExit: 0.26,
-  duckEnter: 0.45,
-  duckExit: 0.28,
-  guardLow: 1.1,
-  guardWide: 1.1,
+  duckEnter: 0.4,
+  duckExit: 0.24,
+  guardLow: 0.85,
+  guardWide: 0.95,
   guardHyst: 0.15,
 };
 
 export class DefenseDetector {
-  state: DefenseState = { guard: false, slip: 0, duck: false, headOffset: { x: 0, y: 0 } };
+  state: DefenseState = { guard: false, bodyGuard: false, slip: 0, duck: false, headOffset: { x: 0, y: 0 } };
   constructor(
     public profile: CalibrationProfile = DEFAULT_PROFILE,
     public tuning: DefenseTuning = DEFAULT_DEFENSE_TUNING,
   ) {}
 
   reset(): void {
-    this.state = { guard: false, slip: 0, duck: false, headOffset: { x: 0, y: 0 } };
+    this.state = { guard: false, bodyGuard: false, slip: 0, duck: false, headOffset: { x: 0, y: 0 } };
   }
 
   update(b: BodyFeatures): DefenseState {
     if (!b.valid) return this.state;
     const T = this.tuning;
     const P = this.profile;
-    const S = Math.max(0.02, P.shoulderWidthImg || b.img.shoulderWidth);
-    // Scale for distance changes since calibration.
-    const k = b.img.shoulderWidth / S;
-    const Sn = S * k;
+    const Sn = Math.max(0.02, b.img.shoulderWidth);
     let ox: number;
     if (b.img.hipMid && P.neutralNoseRelHip)
       ox = (b.img.nose.x - b.img.hipMid.x - P.neutralNoseRelHip.x) / Sn;
@@ -67,25 +64,38 @@ export class DefenseDetector {
 
     const hyst = st.guard ? T.guardHyst : 0;
     const nose = b.img.nose;
-    const handUp = (h: 'left' | 'right'): boolean => {
-      const w = b.arms[h].wristImg;
-      const dy = (w.y - nose.y) / Sn;
-      return dy < T.guardLow + hyst && dy > -0.9 - hyst && b.arms[h].forward < 0.7 * P.armLength;
-    };
-    const wide = (h: 'left' | 'right'): boolean =>
-      Math.abs(b.arms[h].wrist.x - b.head.x) / P.shoulderWidth < T.guardWide + hyst;
-    st.guard = handUp('left') && handUp('right') && wide('left') && wide('right');
+    const arms = [b.arms.left, b.arms.right];
+    const bent = (a: BodyFeatures['arms']['left']) =>
+      a.wristVisible && Math.min(a.extension, a.imageExtension) < 0.7 + hyst;
+    const height = (a: BodyFeatures['arms']['left']) => (a.wristImg.y - nose.y) / Sn;
+    const centered = (a: BodyFeatures['arms']['left']) =>
+      Math.abs(a.wrist.x - b.head.x) / P.shoulderWidth < T.guardWide + hyst;
+    st.guard = arms.every(
+      (a) => bent(a) && centered(a) && height(a) < T.guardLow + hyst && height(a) > -0.9 - hyst,
+    );
+    const tuck = st.bodyGuard ? T.guardHyst : 0;
+    st.bodyGuard =
+      arms.every(
+        (a) =>
+          a.elbowVisible &&
+          bent(a) &&
+          centered(a) &&
+          Math.abs(a.elbowImg.x - b.img.shoulderMid.x) / Sn < 0.8 + tuck &&
+          (a.elbowImg.y - b.img.shoulderMid.y) / Sn > 0.26 - tuck,
+      ) &&
+      (st.guard ||
+        arms.every(
+          (a) =>
+            height(a) > 0.75 - tuck &&
+            height(a) < 1.35 + tuck &&
+            (a.elbowImg.y - a.wristImg.y) / Sn > 0.3 - tuck * 0.5,
+        ));
     return st;
   }
 
   /** Dominant defense for resolution purposes (slip/duck beat guard). */
   kind(): DefenseKind {
-    const s = this.state;
-    if (s.duck) return 'duck';
-    if (s.slip < 0) return 'slipLeft';
-    if (s.slip > 0) return 'slipRight';
-    if (s.guard) return 'guard';
-    return 'none';
+    return defenseKind(this.state);
   }
 }
 
@@ -93,6 +103,7 @@ export function defenseKind(s: DefenseState): DefenseKind {
   if (s.duck) return 'duck';
   if (s.slip < 0) return 'slipLeft';
   if (s.slip > 0) return 'slipRight';
-  if (s.guard) return 'guard';
+  if (s.guard) return s.bodyGuard ? 'guard' : 'highGuard';
+  if (s.bodyGuard) return 'bodyGuard';
   return 'none';
 }

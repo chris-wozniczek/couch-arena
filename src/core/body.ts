@@ -29,6 +29,8 @@ export interface ArmFeatures {
   visibility: number;
   /** Wrist in normalized image coordinates (mirror view). */
   wristImg: Vec2;
+  elbowImg: Vec2;
+  elbowVisible: boolean;
 }
 
 export interface BodyFeatures {
@@ -120,6 +122,8 @@ export function computeBodyFeatures(
       reach: len > 1e-4 ? dist3(s, w) / len : 0,
       visibility: vis,
       wristImg: { x: lms[ids.wrist]!.x, y: lms[ids.wrist]!.y },
+      elbowImg: { x: ei.x * aspect, y: ei.y },
+      elbowVisible: ei.visibility >= 0.25 && inFrame(ei),
     };
   };
 
