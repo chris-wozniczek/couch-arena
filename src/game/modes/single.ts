@@ -7,6 +7,7 @@
 import { Vector3 } from 'three/webgpu';
 import { OpponentAI } from '../../core/ai';
 import type { AiProfile } from '../../core/ai';
+import { ArcadePunchPacing } from '../../core/arcadePunches';
 import { Fighter, resolvePunch } from '../../core/combat';
 import { Match } from '../../core/match';
 import type { MatchEvent } from '../../core/match';
@@ -37,6 +38,7 @@ interface Pending {
   p: PunchEvent;
   sf: number;
   defense: DefenseKind;
+  damageScale: number;
   at: number;
 }
 
@@ -49,6 +51,7 @@ export class SingleMode implements Mode {
   private anim = new AiAnimator();
   private hud!: FightHud;
   private pending: Pending[] = [];
+  private readonly punchPacing = new ArcadePunchPacing();
   private history = new DefenseHistory();
   private unsub: (() => void) | null = null;
   private stepX = 0;
@@ -108,16 +111,19 @@ export class SingleMode implements Mode {
     const now = performance.now();
     const sf = this.player.throwPunch(p);
     const defense = this.ai.reactToPunch(p, now, this.cpu);
+    const { toughness, playerDamageScale } = this.opts.profile;
+    const damageScale =
+      (this.opts.kind === 'arcade' ? this.punchPacing.damageScale(playerDamageScale, p, now) : 1) / toughness;
     this.ctx.sound.whoosh(p.speed / 5);
-    this.pending.push({ p, sf, defense, at: now + TRAVEL_MS });
+    this.pending.push({ p, sf, defense, damageScale, at: now + TRAVEL_MS });
   }
 
   private resolvePending(now: number): void {
     const { world } = this.ctx;
     while (this.pending.length && this.pending[0]!.at <= now) {
-      const { p, sf, defense } = this.pending.shift()!;
+      const { p, sf, defense, damageScale } = this.pending.shift()!;
       if (!this.match.fighting) continue;
-      const r = resolvePunch(this.player, this.cpu, p, defense, sf, now, 1 / this.opts.profile.toughness);
+      const r = resolvePunch(this.player, this.cpu, p, defense, sf, now, damageScale);
       boxerImpact(this.ctx, world.opponent, p, r);
       this.hud.chip(
         `${punchLabel(p)} · ${RESULT_LABEL[r.result]}`,
