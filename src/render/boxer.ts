@@ -26,6 +26,17 @@ import {
 import { solveElbow } from '../core/synthetic';
 import type { Hand, PunchType, Target, Vec3 } from '../core/types';
 import { RING_HALF } from './arena';
+import {
+  type BoxingReaction,
+  HIPS_Y,
+  IDLE_DURATION,
+  LEFT_ANKLE,
+  MOTION_CHANNELS,
+  RIGHT_ANKLE,
+  boxingReactionDuration,
+  sampleBoxingMotion,
+  sampleBoxingReaction,
+} from './boxing-mocap';
 import { stanceFoot } from './footwork';
 import { makeGlove, orientGlove } from './gloves';
 
@@ -197,10 +208,16 @@ export class Boxer {
   private staggerT = 0;
   private staggerStrength = 0;
   private staggerSide = 1;
+  private capturedReaction: BoxingReaction | null = null;
+  private reactionTime = 0;
+  private reactionStrength = 0;
   private readonly motionOrigin = new THREE.Vector3();
   private readonly motionDelta = new THREE.Vector3();
   private stride = 0;
+  private advance = 0;
   private gait = 0;
+  private readonly idleMotion = new Float32Array(MOTION_CHANNELS);
+  private readonly stepMotion = new Float32Array(MOTION_CHANNELS);
   private readonly legs: Leg[] = [];
   private readonly joint = new THREE.Vector3();
   private readonly footTarget = new THREE.Vector3();
@@ -362,7 +379,8 @@ export class Boxer {
     for (const u of Object.values(this.bruise)) u.value = 0;
     this.sweat.value = 0;
     this.downState = 'up';
-    this.collapseT = this.staggerT = this.gait = this.stride = 0;
+    this.collapseT = this.staggerT = this.gait = this.stride = this.advance = 0;
+    this.capturedReaction = null;
     this.motionOrigin.copy(this.root.position);
     this.procTarget = this.proceduralWeight = 1;
     this.current?.fadeOut(0.3);
@@ -480,6 +498,7 @@ export class Boxer {
   knockDown(): void {
     if (this.downState === 'down') return;
     this.downState = 'down';
+    this.capturedReaction = null;
     this.collapseT = 0.19;
   }
 
@@ -537,6 +556,11 @@ export class Boxer {
     if (h.blocked) this.guardKnock.kick(3 + h.strength * 4);
     // +1 = the head/torso turns toward this boxer's left (away from the attacker's right hand).
     const side = h.hand === 'left' ? -1 : 1;
+    if (!h.blocked && !this.isDown) {
+      this.capturedReaction = h.target === 'body' ? 'body' : h.type === 'cross' ? 'head' : null;
+      this.reactionTime = 0;
+      this.reactionStrength = k;
+    }
     if (h.target === 'head' && !h.blocked) {
       if (h.type === 'hook') {
         this.headYaw.kick(side * 14 * k);
@@ -580,6 +604,10 @@ export class Boxer {
       }
     }
     this.staggerT = Math.max(0, this.staggerT - dt);
+    if (this.capturedReaction) {
+      this.reactionTime += dt * 1.6;
+      if (this.reactionTime >= boxingReactionDuration(this.capturedReaction)) this.capturedReaction = null;
+    }
     this.updateRise(dt);
     this.proceduralWeight += (this.procTarget - this.proceduralWeight) * Math.min(1, dt * 6);
     this.mixer.update(dt);
@@ -614,7 +642,15 @@ export class Boxer {
       const recoil =
         this.staggerT > 0 ? Math.sin((Math.PI * this.staggerT) / 0.64) * this.staggerStrength : 0;
       const drive = THREE.MathUtils.clamp(P.lunge * 4.5 + Math.abs(P.twist) * 0.35, -0.4, 0.8);
-      const bounce = Math.sin(this.breathe * 7.5) * 0.012;
+      const leg = this.legs[0];
+      if (leg)
+        sampleBoxingMotion(
+          'idle',
+          (this.breathe / IDLE_DURATION) % 1,
+          leg.upper + leg.lower,
+          this.idleMotion,
+        );
+      const bounce = leg ? this.idleMotion[HIPS_Y]! * 0.38 - 0.012 : Math.sin(this.breathe * 7.5) * 0.012;
       const crouch = 0.055 + P.duck * 0.62 + collapse * 0.2 + recoil * 0.03;
       const edge = Math.max(Math.abs(this.root.position.x), Math.abs(this.root.position.z));
       const brace = THREE.MathUtils.smoothstep(edge, RING_HALF - 0.38, RING_HALF - 0.07);
@@ -627,7 +663,14 @@ export class Boxer {
       const spine2 = this.bone('spine_02');
       const spine3 = this.bone('spine_03');
       const pelvis = this.bone('pelvis');
-      spine2.rotateX((0.1 + P.duck * 1.7 - body * 0.42 + fold * 0.72 + collapse * 0.48 + drive * 0.07) * w);
+      const capture = this.capturedReaction
+        ? sampleBoxingReaction(this.capturedReaction, this.reactionTime)
+        : 0;
+      const reaction =
+        this.capturedReaction === 'body'
+          ? fold * 0.42 + capture * 0.44 * this.reactionStrength
+          : fold * 0.72 + capture * 0.3 * this.reactionStrength;
+      spine2.rotateX((0.1 + P.duck * 1.7 - body * 0.42 + reaction + collapse * 0.48 + drive * 0.07) * w);
       spine2.rotateZ((P.lean * 0.9 + shake * 0.03 - footwork * 0.31) * w);
       spine3.rotateY((P.twist * 0.72 + twistT * 0.42) * w);
       spine3.rotateX((fold * 0.35 + drive * 0.09) * w);
@@ -660,21 +703,48 @@ export class Boxer {
     if (this.legs.length !== 2) return;
     const yaw = this.root.rotation.y;
     this.motionDelta.copy(this.root.position).sub(this.motionOrigin);
-    const lateral =
-      (this.motionDelta.x * Math.cos(yaw) - this.motionDelta.z * Math.sin(yaw)) / Math.max(dt, 0.005);
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    const rate = this.motionDelta.lengthSq() < 0.25 ** 2 ? 1 / Math.max(dt, 0.005) : 0;
+    const lateral = (this.motionDelta.x * cos - this.motionDelta.z * sin) * rate;
+    const forward = (this.motionDelta.x * sin + this.motionDelta.z * cos) * rate;
     const stride = THREE.MathUtils.clamp(lateral * 1.8 + stagger * 1.5, -1, 1);
-    this.stride += (stride - this.stride) * (1 - Math.exp(-dt * 14));
-    this.gait = (this.gait + dt * Math.abs(this.stride) * 2.9) % 1;
+    const advance = THREE.MathUtils.clamp(forward * 1.8, -1, 1);
+    const blend = 1 - Math.exp(-dt * 14);
+    this.stride += (stride - this.stride) * blend;
+    this.advance += (advance - this.advance) * blend;
+    const speed = Math.max(Math.abs(this.stride), Math.abs(this.advance));
+    this.gait = (this.gait + dt * speed * 2.9) % 1;
+    const mirror = this.stance === 'southpaw' ? -1 : 1;
+    const motion =
+      Math.abs(this.advance) > Math.abs(this.stride)
+        ? this.advance > 0
+          ? 'forward'
+          : 'back'
+        : this.stride * mirror > 0
+          ? 'left'
+          : 'right';
+    const leg = this.legs[0]!;
+    if (speed > 0.001) sampleBoxingMotion(motion, this.gait, leg.upper + leg.lower, this.stepMotion);
+    const captureWeight = speed > 0.001 ? speed * (1 - Math.min(1, Math.abs(stagger) * 2)) : 0;
     this.root.getWorldQuaternion(this.legRotation);
     this.legForward.copy(FORWARD).applyQuaternion(this.legRotation);
     for (const [i, leg] of this.legs.entries()) {
       const { thigh, calf, foot, rest, flat, upper, lower } = leg;
       const lead = i === (this.stance === 'orthodox' ? 0 : 1);
       const step = stanceFoot(lead, this.stride, this.gait, this.pose.twist);
+      const channel = lead ? LEFT_ANKLE : RIGHT_ANKLE;
       this.footTarget.copy(rest);
-      this.footTarget.x += Math.sign(rest.x) * 0.045 + step.x;
-      this.footTarget.y += step.y;
-      this.footTarget.z += step.z;
+      this.footTarget.x +=
+        Math.sign(rest.x) * 0.045 +
+        step.x * (1 - captureWeight) +
+        (this.idleMotion[channel]! * (1 - speed) + this.stepMotion[channel]! * captureWeight) * mirror * 0.35;
+      this.footTarget.y +=
+        step.y * (1 - captureWeight) +
+        (this.idleMotion[channel + 1]! * (1 - speed) + this.stepMotion[channel + 1]! * captureWeight) * 0.55;
+      this.footTarget.z +=
+        step.z +
+        (this.idleMotion[channel + 2]! * (1 - speed) + this.stepMotion[channel + 2]! * captureWeight) * 0.35;
       this.root.localToWorld(this.footTarget);
       const hip = thigh.getWorldPosition(this.joint);
       const bend = solveElbow(hip, this.footTarget, upper, lower, this.legForward);
