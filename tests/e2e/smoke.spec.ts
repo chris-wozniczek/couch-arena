@@ -18,6 +18,16 @@ test('menu → single-player fight with synthetic keyboard input', async ({ page
   await expect(page.getByTestId('menu-fight')).toBeVisible({ timeout: 90_000 });
   await page.getByTestId('menu-fight').click();
   await expect(page.locator('.hud .time')).not.toHaveText('1:30', { timeout: 60_000 });
+  const models = await page.evaluate(() =>
+    performance.getEntriesByType('resource').map(({ name }) => new URL(name).pathname),
+  );
+  for (const fighter of ['BoxerA', 'BoxerB']) {
+    const root = `/models/fighters/${fighter}/`;
+    expect(models).toContain(`${root}fighter.gltf`);
+    expect(models).toContain(`${root}fighter.bin`);
+    expect(models.some((model) => model.startsWith(`${root}textures/low/`))).toBe(true);
+    expect(models.some((model) => model.startsWith(`${root}textures/high/`))).toBe(false);
+  }
   const thrown = () =>
     page.evaluate(() => (window as unknown as ArenaWindow).couchArena.mode?.player?.stats.thrown ?? 0);
   const keys = ['a', 's', 'q', 'x', 'ArrowLeft', 'w', 'z'];

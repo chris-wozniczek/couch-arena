@@ -106,9 +106,22 @@ The cloud VM only verifies correctness. Real latency and performance have to be 
 
 ## Credits & licenses
 
-- Boxer character and animations: [Quaternius](https://quaternius.com) _Universal Base Characters_ and _Universal Animation Library_, **CC0 1.0**.
+- The two visible fighters are original [Epic MetaHumans](https://www.metahuman.com/en-US/license), not likenesses of real boxers.
+- Hidden control rig and animation clips: [Quaternius](https://quaternius.com) _Universal Base Characters_ and _Universal Animation Library_, **CC0 1.0**.
 - Selected boxing movement and reaction curves are adapted from [Adobe Mixamo](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html). The game ships only quantized rig controls, not source FBXs, characters, or skeletons. To rebuild the curves from licensed 30 fps, skinless FBX exports, run `node scripts/retarget-boxing-motion.mjs <FBX directory> src/render/boxing-mocap.json`, then format the JSON. The script expects the `arena-<motion>.fbx` filenames.
 - Arena HDRI: [Poly Haven — Empty Warehouse 01](https://polyhaven.com/a/empty_warehouse_01) by Sergej Majboroda, **CC0**.
 - Pose models: Google MediaPipe PoseLandmarker (full/heavy), **Apache 2.0**.
 - Test fixture `tests/fixtures/boxing-training.webm`: re-encoded from [“Boxing training”](https://commons.wikimedia.org/wiki/File:Boxing_training.webm) on Wikimedia Commons, **CC BY-SA 3.0**.
 - three.js (MIT), Convex (Apache 2.0), qrcode (MIT). All sound is synthesized at runtime with Web Audio.
+
+### Rebuilding fighter assets
+
+Store the original `BoxerA.glb` (heavyweight) and `BoxerB.glb` (compact fighter) outside `public/`. The source exports and their inventory are in `assets/metahuman-fighters/` on the `devin/metahuman-fighters` source branch.
+
+```sh
+node scripts/pack-metahuman-fighters.mjs /path/to/source/exports
+```
+
+The script writes meshopt geometry and High/Medium/Low WebP maps under `public/models/fighters/`. Each quality tier downloads the same geometry and only its own maps (Ultra also uses High maps). New exports should retain the same joint names, facial morph names, material names and +Z-forward orientation. Only the generated files belong in the game build.
+
+The hidden Quaternius rig is separate. To regenerate it, recover `public/models/boxer.glb` and `public/models/boxer-anims.glb` from the base visual commit `6d52e47` into a directory outside `public/`, then run `node scripts/pack-boxer-controls.mjs <boxer.glb> <boxer-anims.glb>`.

@@ -1,5 +1,5 @@
 /**
- * Rigged 3D boxer: a CC0 Quaternius character + Universal Animation Library clips, extended with a
+ * Rigged 3D boxer: a MetaHuman driven by a Quaternius control skeleton, extended with a
  * procedural layer on top of the mixer (aim-based two-bone arm IK for guard/jab/cross/hook/uppercut,
  * spine lean for slips/ducks, spring-damped hit reactions) and a clip-driven KO/celebration layer.
  *
@@ -15,13 +15,13 @@ import {
   exp,
   float,
   materialColor,
-  dot,
   mix,
   mx_noise_float,
   positionGeometry,
   smoothstep as tslSmoothstep,
   uniform,
   vec3,
+  vec4,
 } from 'three/tsl';
 import { solveElbow } from '../core/synthetic';
 import type { Hand, PunchType, Target, Vec3 } from '../core/types';
@@ -39,23 +39,49 @@ import {
 } from './boxing-mocap';
 import { stanceFoot } from './footwork';
 import { makeGlove, orientGlove } from './gloves';
+import { loadMetaHuman, MetaHumanRig } from './metahuman';
+import type { QualityTier } from './engine';
+import { addBoxingBoots } from './boxer-kit';
 
 interface Assets {
-  character: GLTF;
+  controls: ControlJoint;
+  fighters: readonly [GLTF, GLTF];
   clips: Map<string, THREE.AnimationClip>;
+}
+
+interface ControlJoint {
+  name: string;
+  p: [number, number, number];
+  q: [number, number, number, number];
+  children: ControlJoint[];
+}
+
+function controlBone(joint: ControlJoint, bones: Record<string, THREE.Bone>): THREE.Bone {
+  const bone = new THREE.Bone();
+  bone.name = joint.name;
+  bone.position.fromArray(joint.p);
+  bone.quaternion.fromArray(joint.q);
+  bones[joint.name] = bone;
+  for (const child of joint.children) bone.add(controlBone(child, bones));
+  return bone;
 }
 
 let assetsPromise: Promise<Assets> | null = null;
 
-export function loadBoxerAssets(base: string): Promise<Assets> {
+export function loadBoxerAssets(base: string, quality: QualityTier): Promise<Assets> {
   assetsPromise ??= (async () => {
     const loader = new GLTFLoader();
-    const [character, anims] = await Promise.all([
-      loader.loadAsync(`${base}models/boxer.glb`),
-      loader.loadAsync(`${base}models/boxer-anims.glb`),
+    const [controls, anims, heavyweight, compact] = await Promise.all([
+      fetch(`${base}models/boxer-controls.json`).then((response) => {
+        if (!response.ok) throw new Error('Could not load boxer controls');
+        return response.json() as Promise<ControlJoint>;
+      }),
+      loader.loadAsync(`${base}models/boxer-motion.glb`),
+      loadMetaHuman(base, 'BoxerA', quality),
+      loadMetaHuman(base, 'BoxerB', quality),
     ]);
     const clips = new Map(anims.animations.map((c) => [c.name, c]));
-    return { character, clips };
+    return { controls, clips, fighters: [heavyweight, compact] };
   })();
   return assetsPromise;
 }
@@ -225,6 +251,8 @@ export class Boxer {
   private readonly legForward = new THREE.Vector3();
   private readonly flatFoot = new THREE.Quaternion();
   private readonly legRotation = new THREE.Quaternion();
+  private readonly rig: MetaHumanRig;
+  private readonly gloveInset: number;
   private bruise = {} as Record<BruiseSite, FloatUniform>;
   private sweat = floatUniform();
   private bones: Record<string, THREE.Bone> = {};
@@ -253,20 +281,27 @@ export class Boxer {
   private gloveR: THREE.Mesh;
   private target = new THREE.Vector3(0, 1.6, 1);
   private breathe = Math.random() * 10;
-  private fingerBones: THREE.Bone[] = [];
   /** Current arm-drop amount from body shots (0 = full guard). */
   private drop = 0;
   /** Visual state for hit flash. */
   hurtGlow = 0;
   private materials: Array<THREE.Material & { emissive?: THREE.Color }> = [];
 
-  constructor(
-    assets: Assets,
-    opts: { gloveColor: number; trunkTint?: number; heightScale?: number } = { gloveColor: 0xb3122a },
-  ) {
-    this.model = cloneSkinned(assets.character.scene);
-    this.model.traverse((o) => {
-      const m = o as THREE.SkinnedMesh;
+  constructor(assets: Assets, opts: { fighter: 0 | 1; gloveColor: number; trunkTint: number }) {
+    this.model = new THREE.Group();
+    this.model.add(controlBone(assets.controls, this.bones));
+    this.model.visible = false;
+    const fighter = cloneSkinned(assets.fighters[opts.fighter].scene);
+    this.root.add(this.model, fighter);
+    this.root.updateMatrixWorld(true);
+    this.rig = new MetaHumanRig(fighter, this.root, this.bones);
+    const head = this.rig.bones['head']!.getWorldPosition(new THREE.Vector3());
+    const pelvis = this.rig.bones['pelvis']!.getWorldPosition(new THREE.Vector3());
+    const thigh = this.rig.bones['thigh_l']!.getWorldPosition(new THREE.Vector3());
+    const knee = this.rig.bones['calf_l']!.getWorldPosition(new THREE.Vector3());
+    for (const k of Object.keys(BRUISE_SITES) as BruiseSite[]) this.bruise[k] = floatUniform();
+    fighter.traverse((o) => {
+      const m = o as THREE.Mesh;
       if (m.isMesh) {
         m.castShadow = true;
         m.receiveShadow = true;
@@ -274,26 +309,32 @@ export class Boxer {
         const mats = Array.isArray(m.material) ? m.material : [m.material];
         m.material = mats.map((mm) => {
           const src = mm as THREE.MeshStandardMaterial;
-          const c = src.name === 'MI_Superhero_Male' ? this.skinMaterial(src, opts.trunkTint) : src.clone();
+          const skinned = m as THREE.SkinnedMesh;
+          const c =
+            skinned.isSkinnedMesh && /^(head|body)$/.test(src.name)
+              ? this.skinMaterial(
+                  src,
+                  skinned.skeleton.bones[0]!.matrixWorld.clone().multiply(skinned.skeleton.boneInverses[0]!),
+                  head,
+                  pelvis,
+                  thigh.distanceTo(knee),
+                  opts.trunkTint,
+                )
+              : src.clone();
           c.envMapIntensity = 1.0;
           this.materials.push(c);
           return c;
         }) as unknown as THREE.Material;
         if (mats.length === 1) m.material = (m.material as unknown as THREE.Material[])[0]!;
       }
-      const b = o as THREE.Bone;
-      if (b.isBone) this.bones[b.name] = b;
     });
-    for (const n of Object.keys(this.bones))
-      if (/^(index|middle|ring|pinky|thumb)_0[123]_[lr]$/.test(n)) this.fingerBones.push(this.bones[n]!);
-    this.root.add(this.model);
-    this.model.scale.setScalar(opts.heightScale ?? 1);
+    addBoxingBoots(fighter, this.rig.bones, opts.trunkTint);
     this.mixer = new THREE.AnimationMixer(this.model);
     for (const [name, clip] of assets.clips) this.actions.set(name, this.mixer.clipAction(clip));
     const idle = this.actions.get('Idle_Loop');
     idle?.play();
     this.current = idle ?? null;
-    for (const n of ['Death01', 'Hit_Chest', 'Hit_Head', 'Punch_Jab', 'Punch_Cross', 'Fixing_Kneeling']) {
+    for (const n of ['Death01', 'Fixing_Kneeling']) {
       const a = this.actions.get(n);
       if (a) {
         a.setLoop(THREE.LoopOnce, 1);
@@ -303,17 +344,29 @@ export class Boxer {
     this.pose = GUARD_POSE();
     this.gloveL = makeGlove(opts.gloveColor, true);
     this.gloveR = makeGlove(opts.gloveColor, false);
-    this.gloveL.scale.multiplyScalar(opts.heightScale ?? 1);
-    this.gloveR.scale.multiplyScalar(opts.heightScale ?? 1);
+    const wrist = this.rig.bones['hand_l']!.getWorldPosition(new THREE.Vector3());
+    const knuckle = this.rig.bones['middle_01_l']!.getWorldPosition(new THREE.Vector3());
+    const handScale = THREE.MathUtils.clamp(wrist.distanceTo(knuckle) / 0.1, 0.95, 1.14);
+    this.gloveL.scale.setScalar(handScale);
+    this.gloveR.scale.setScalar(handScale);
+    this.gloveInset = 0.072 * handScale;
     this.root.add(this.gloveL, this.gloveR);
     this.measure();
+    this.update(0);
   }
 
   /**
    * Skin: physical material with a subtle sheen and a sweat clearcoat that builds over the fight, plus
    * procedural bruising (reddening → purple swelling) painted in bind-pose space so it sticks to the rig.
    */
-  private skinMaterial(src: THREE.MeshStandardMaterial, tint?: number): THREE.MeshPhysicalNodeMaterial {
+  private skinMaterial(
+    src: THREE.MeshStandardMaterial,
+    bind: THREE.Matrix4,
+    head: THREE.Vector3,
+    pelvis: THREE.Vector3,
+    thigh: number,
+    tint: number,
+  ): THREE.MeshPhysicalNodeMaterial {
     const m = new THREE.MeshPhysicalNodeMaterial();
     m.name = src.name;
     m.map = src.map;
@@ -328,30 +381,36 @@ export class Boxer {
     m.sheenRoughness = 0.55;
     m.sheenColor = new THREE.Color(0xd08a70);
     m.specularIntensity = 0.6;
-    const p = positionGeometry;
+    const p = uniform(bind.clone()).mul(vec4(positionGeometry, 1)).xyz;
     const grain = mx_noise_float(p.mul(70)).mul(0.35).add(0.75);
     let redness: THREE.Node<'float'> = float(0);
     let purple: THREE.Node<'float'> = float(0);
     for (const k of Object.keys(BRUISE_SITES) as BruiseSite[]) {
       const [x, y, z, r] = BRUISE_SITES[k];
-      const u = floatUniform();
-      this.bruise[k] = u;
-      const d = p.sub(vec3(x, y, z));
+      const u = this.bruise[k];
+      const body = k.startsWith('ribs');
+      if (body !== (src.name === 'body')) continue;
+      const d = p.sub(vec3(x, body ? pelvis.y + y - 0.95 : head.y + y - 1.6, head.z + z + 0.017));
       const mask = exp(d.dot(d).div(-r * r)).mul(grain);
       redness = redness.add(mask.mul(u.min(0.5).mul(2)));
       purple = purple.add(mask.mul(tslSmoothstep(0.35, 1, u)));
     }
     const base = materialColor.rgb;
-    // Trunks: the dark texture band between hips and mid-thigh, recoloured as satin in the fighter's colour.
-    const lum = dot(base, vec3(0.3, 0.59, 0.11));
-    const band = tslSmoothstep(0.6, 0.68, p.y).mul(float(1).sub(tslSmoothstep(1.06, 1.12, p.y)));
-    // Skin (even shaded skin) is strongly red-over-blue; the trunks fabric is a near-neutral grey-brown.
-    const chroma = base.r.sub(base.b).div(base.r.add(0.02));
-    const trunks = band
-      .mul(float(1).sub(tslSmoothstep(0.14, 0.24, lum)))
-      .mul(float(1).sub(tslSmoothstep(0.22, 0.36, chroma)));
-    const tc = new THREE.Color(tint ?? 0x7a0f1c);
-    const trunkColor = vec3(tc.r, tc.g, tc.b).mul(lum.mul(3.2).add(0.35));
+    const waist = pelvis.y + 0.145;
+    const hem = pelvis.y - thigh * 0.53;
+    const trunks =
+      src.name === 'body'
+        ? tslSmoothstep(hem, hem + 0.009, p.y)
+            .mul(float(1).sub(tslSmoothstep(waist, waist + 0.007, p.y)))
+            .mul(float(1).sub(tslSmoothstep(0.29, 0.31, p.x.abs())))
+        : float(0);
+    const waistband = tslSmoothstep(waist - 0.062, waist - 0.059, p.y);
+    const piping = tslSmoothstep(hem + 0.009, hem + 0.013, p.y).mul(
+      float(1).sub(tslSmoothstep(hem + 0.019, hem + 0.023, p.y)),
+    );
+    const tc = new THREE.Color(tint);
+    const fabric = vec3(tc.r, tc.g, tc.b).mul(grain.mul(0.38).add(0.72));
+    const trunkColor = mix(fabric, vec3(0.48, 0.34, 0.17), waistband.add(piping).clamp(0, 1));
     // Warm the skin slightly (blood under the surface) and deepen it where sweat collects.
     const skin = base.mul(vec3(1.04, 0.98, 0.95));
     const red = mix(skin, skin.mul(vec3(1.05, 0.55, 0.5)), redness.clamp(0, 1).mul(0.75));
@@ -410,6 +469,7 @@ export class Boxer {
       o.quaternion.copy(qa.slerp(qb, t));
     });
     this.root.updateMatrixWorld(true);
+    this.rig.apply();
   }
 
   private replayList: THREE.Object3D[] | null = null;
@@ -478,9 +538,7 @@ export class Boxer {
 
   /** World head position (for aiming punches at this boxer). */
   headWorld(out = new THREE.Vector3()): THREE.Vector3 {
-    return this.bone('Head')
-      .getWorldPosition(out)
-      .add(tmpA.set(0, 0.08, 0));
+    return this.rig.bones['head']!.getWorldPosition(out).add(tmpA.set(0, 0.08, 0));
   }
 
   gloveWorld(hand: Hand, out = new THREE.Vector3()): THREE.Vector3 {
@@ -618,7 +676,6 @@ export class Boxer {
       const d = Math.atan2(Math.sin(yaw - this.root.rotation.y), Math.cos(yaw - this.root.rotation.y));
       this.root.rotation.y += this.downState === 'up' ? d : d * Math.min(1, dt * 3);
     }
-    for (const b of this.fingerBones) b.scale.setScalar(0.35);
     const hx = this.headSpringX.update(dt);
     const hy = this.headSpringY.update(dt);
     const body = this.bodySpring.update(dt);
@@ -694,6 +751,9 @@ export class Boxer {
       this.solveArm('right', P.right, w);
       this.solveStance(dt, w, footwork);
     } else this.model.updateMatrixWorld(true);
+    this.rig.apply();
+    const effort = THREE.MathUtils.smoothstep(Math.max(P.left.wrist.z, P.right.wrist.z), 0.38, 0.59);
+    this.rig.expression(effort * w, Math.min(1, this.hurtGlow * 2.4));
     this.motionOrigin.copy(this.root.position);
     this.placeGlove('left');
     this.placeGlove('right');
@@ -801,13 +861,13 @@ export class Boxer {
 
   private placeGlove(hand: Hand): void {
     const s = hand === 'left' ? 'l' : 'r';
-    const handB = this.bone(`hand_${s}`);
-    const lower = this.bone(`lowerarm_${s}`);
+    const handB = this.rig.bones[`hand_${s}`]!;
+    const lower = this.rig.bones[`lowerarm_${s}`]!;
     const g = hand === 'left' ? this.gloveL : this.gloveR;
     const hp = handB.getWorldPosition(new THREE.Vector3());
     const ep = lower.getWorldPosition(new THREE.Vector3());
     const fwd = hp.clone().sub(ep).normalize();
-    const pos = hp.clone().addScaledVector(fwd, 0.08);
+    const pos = hp.clone().addScaledVector(fwd, this.gloveInset);
     this.root.worldToLocal(pos);
     g.position.copy(pos);
     // Knuckles along the forearm; roll turns the fist over (root frame: +y up, +z toward the opponent).
