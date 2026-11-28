@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Couch Arena · MetaHuman preview</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font:
+          16px system-ui,
+          sans-serif;
+      }
+      body {
+        margin: 0;
+        background: #111820;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 1rem;
+        padding: 0.8rem 1.2rem;
+      }
+      h1 {
+        margin: 0 auto 0 0;
+        font-size: 1.1rem;
+        letter-spacing: 0.05em;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: calc(100dvh - 5.5rem);
+      }
+      #status {
+        position: absolute;
+        left: 1.2rem;
+        bottom: 1rem;
+        pointer-events: none;
+      }
+    </style>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "../../node_modules/three/build/three.module.js",
+          "three/addons/": "../../node_modules/three/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <header>
+      <h1>Couch Arena · MetaHuman preview</h1>
+      <label>
+        Fighter
+        <select id="fighter">
+          <option value="BoxerA">Boxer A</option>
+          <option value="BoxerB">Boxer B</option>
+        </select>
+      </label>
+      <button id="frame" type="button">Full body</button>
+      <label>
+        Face
+        <select id="morph">
+          <option value="">Neutral</option>
+        </select>
+      </label>
+      <label>Weight <input id="weight" type="range" min="0" max="1" step="0.01" value="1" /></label>
+    </header>
+    <canvas></canvas>
+    <output id="status" aria-live="polite">Loading…</output>
+    <script type="module" src="./viewer.js"></script>
+  </body>
+</html>

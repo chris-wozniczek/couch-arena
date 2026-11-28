@@ -1,0 +1,407 @@
+{
+  "glb": [
+    {
+      "file": "BoxerA.glb",
+      "bytes": 52159508,
+      "sha256": "2f2a95ee9cd7164bf09927d523762bc8aff7012315edc2dc68aedc5c946ffd3f",
+      "triangles": 74622,
+      "materials": ["head", "body", "teeth", "eyes"],
+      "images": [
+        {
+          "name": "Head_Basecolor",
+          "size": [2048, 2048],
+          "bytes": 775600,
+          "mime": "image/jpeg"
+        },
+        {
+          "name": "Head_Normal",
+          "size": [2048, 2048],
+          "bytes": 5448421,
+          "mime": "image/png"
+        },
+        {
+          "name": "Body_Basecolor",
+          "size": [2048, 2048],
+          "bytes": 362673,
+          "mime": "image/jpeg"
+        },
+        {
+          "name": "Body_Normal",
+          "size": [2048, 2048],
+          "bytes": 4932845,
+          "mime": "image/png"
+        },
+        {
+          "name": "Teeth_Color",
+          "size": [1024, 1024],
+          "bytes": 142690,
+          "mime": "image/jpeg"
+        },
+        {
+          "name": "Teeth_Normal",
+          "size": [2048, 2048],
+          "bytes": 5291510,
+          "mime": "image/png"
+        },
+        {
+          "name": "Eyes_Color",
+          "size": [2048, 2048],
+          "bytes": 352715,
+          "mime": "image/jpeg"
+        },
+        {
+          "name": "Eyes_Normal",
+          "size": [2048, 2048],
+          "bytes": 6221660,
+          "mime": "image/png"
+        }
+      ],
+      "morphs": [
+        "cartilage_lod0_mesh__eye_blink_L",
+        "cartilage_lod0_mesh__eye_blink_R",
+        "head_lod0_mesh__Bdown_Blateral__browLower_L",
+        "head_lod0_mesh__Bdown_Blateral__browLower_R",
+        "head_lod0_mesh__EsquintInner_Eblink_L",
+        "head_lod0_mesh__EsquintInner_Eblink_R",
+        "head_lod0_mesh__Mpurse_Mtowards_Jopen__puckerJawOpen_DL",
+        "head_lod0_mesh__Mpurse_Mtowards_Jopen__puckerJawOpen_DR",
+        "head_lod0_mesh__Mstretch_Mpurse_Mtowards__mouthStretchPucker_DL",
+        "head_lod0_mesh__brow_down_L",
+        "head_lod0_mesh__brow_down_R",
+        "head_lod0_mesh__brow_raiseIn_L",
+        "head_lod0_mesh__brow_raiseIn_R",
+        "head_lod0_mesh__brow_raise_L",
+        "head_lod0_mesh__brow_raise_R",
+        "head_lod0_mesh__eye_blink_L",
+        "head_lod0_mesh__eye_blink_R",
+        "head_lod0_mesh__eye_squintInner_L",
+        "head_lod0_mesh__eye_squintInner_R",
+        "head_lod0_mesh__jaw_open",
+        "head_lod0_mesh__jaw_openExtreme_cor",
+        "head_lod0_mesh__mouth_press_DL",
+        "head_lod0_mesh__mouth_press_DR",
+        "head_lod0_mesh__mouth_press_UL",
+        "head_lod0_mesh__mouth_press_UR",
+        "head_lod0_mesh__mouth_stretch_cor",
+        "head_lod0_mesh__mouth_stretch_left",
+        "head_lod0_mesh__mouth_stretch_right",
+        "head_lod0_mesh__nose_wrinkleFull_L",
+        "head_lod0_mesh__nose_wrinkleFull_R",
+        "head_lod0_mesh__nose_wrinkle_left",
+        "head_lod0_mesh__nose_wrinkle_right"
+      ],
+      "skinJointCounts": [341, 874]
+    },
+    {
+      "file": "BoxerB.glb",
+      "bytes": 55364776,
+      "sha256": "2b6cf58c9e5532e344e6aff53d051758d1e7ec017667185c5b770c6f2e9cd4d1",
+      "triangles": 88376,
+      "materials": ["head", "body", "teeth", "eyes", "curly fade cards"],
+      "images": [
+        {
+          "name": "Head_Basecolor",
+          "size": [2048, 2048],
+          "bytes": 1000324,
+          "mime": "image/jpeg"
+        },
+        {
+          "name": "Head_Normal",
+          "size": [2048, 2048],
+          "bytes": 5448421,
+          "mime": "image/png"
+        },
+        {
+          "name": "Body_Basecolor",
+          "size": [2048, 2048],
+          "bytes": 286114,
+          "mime": "image/jpeg"
+        },
+        {
+          "name": "Body_Normal",
+          "size": [2048, 2048],
+          "bytes": 4932845,
+          "mime": "image/png"
+        },
+        {
+          "name": "Teeth_Color",
+          "size": [1024, 1024],
+          "bytes": 142690,
+          "mime": "image/jpeg"
+        },
+        {
+          "name": "Teeth_Normal",
+          "size": [2048, 2048],
+          "bytes": 5291510,
+          "mime": "image/png"
+        },
+        {
+          "name": "Eyes_Color",
+          "size": [2048, 2048],
+          "bytes": 345226,
+          "mime": "image/jpeg"
+        },
+        {
+          "name": "Eyes_Normal",
+          "size": [2048, 2048],
+          "bytes": 6221660,
+          "mime": "image/png"
+        },
+        {
+          "name": "curly-fade-coverage",
+          "size": [2048, 2048],
+          "bytes": 1790387,
+          "mime": "image/png"
+        }
+      ],
+      "morphs": [
+        "cartilage_lod0_mesh__eye_blink_L",
+        "cartilage_lod0_mesh__eye_blink_R",
+        "head_lod0_mesh__Bdown_Blateral__browLower_L",
+        "head_lod0_mesh__Bdown_Blateral__browLower_R",
+        "head_lod0_mesh__EsquintInner_Eblink_L",
+        "head_lod0_mesh__EsquintInner_Eblink_R",
+        "head_lod0_mesh__Mpurse_Mtowards_Jopen__puckerJawOpen_DL",
+        "head_lod0_mesh__Mpurse_Mtowards_Jopen__puckerJawOpen_DR",
+        "head_lod0_mesh__Mstretch_Mpurse_Mtowards__mouthStretchPucker_DL",
+        "head_lod0_mesh__brow_down_L",
+        "head_lod0_mesh__brow_down_R",
+        "head_lod0_mesh__brow_raiseIn_L",
+        "head_lod0_mesh__brow_raiseIn_R",
+        "head_lod0_mesh__brow_raise_L",
+        "head_lod0_mesh__brow_raise_R",
+        "head_lod0_mesh__eye_blink_L",
+        "head_lod0_mesh__eye_blink_R",
+        "head_lod0_mesh__eye_squintInner_L",
+        "head_lod0_mesh__eye_squintInner_R",
+        "head_lod0_mesh__jaw_open",
+        "head_lod0_mesh__jaw_openExtreme_cor",
+        "head_lod0_mesh__mouth_press_DL",
+        "head_lod0_mesh__mouth_press_DR",
+        "head_lod0_mesh__mouth_press_UL",
+        "head_lod0_mesh__mouth_press_UR",
+        "head_lod0_mesh__mouth_stretch_cor",
+        "head_lod0_mesh__mouth_stretch_left",
+        "head_lod0_mesh__mouth_stretch_right",
+        "head_lod0_mesh__nose_wrinkleFull_L",
+        "head_lod0_mesh__nose_wrinkleFull_R",
+        "head_lod0_mesh__nose_wrinkle_left",
+        "head_lod0_mesh__nose_wrinkle_right"
+      ],
+      "skinJointCounts": [341, 874]
+    }
+  ],
+  "sourceTextures": {
+    "BoxerA": [
+      {
+        "file": "Body_Basecolor.png",
+        "size": [2048, 2048],
+        "bytes": 3625900
+      },
+      {
+        "file": "Body_Normal.png",
+        "size": [2048, 2048],
+        "bytes": 5850898
+      },
+      {
+        "file": "Body_SRMF.png",
+        "size": [2048, 2048],
+        "bytes": 8349976
+      },
+      {
+        "file": "Eyelashes_Color.png",
+        "size": [2048, 2048],
+        "bytes": 542118
+      },
+      {
+        "file": "Eyes_Color.png",
+        "size": [2048, 2048],
+        "bytes": 2568528
+      },
+      {
+        "file": "Eyes_Normal.png",
+        "size": [2048, 2048],
+        "bytes": 5745486
+      },
+      {
+        "file": "Head_Basecolor.png",
+        "size": [2048, 2048],
+        "bytes": 2937320
+      },
+      {
+        "file": "Head_Basecolor_Animated_CM1.png",
+        "size": [2048, 2048],
+        "bytes": 4214814
+      },
+      {
+        "file": "Head_Basecolor_Animated_CM2.png",
+        "size": [2048, 2048],
+        "bytes": 4055826
+      },
+      {
+        "file": "Head_Basecolor_Animated_CM3.png",
+        "size": [2048, 2048],
+        "bytes": 3364762
+      },
+      {
+        "file": "Head_Normal.png",
+        "size": [2048, 2048],
+        "bytes": 6551289
+      },
+      {
+        "file": "Head_Normal_Animated_WM1.png",
+        "size": [2048, 2048],
+        "bytes": 6859738
+      },
+      {
+        "file": "Head_Normal_Animated_WM2.png",
+        "size": [2048, 2048],
+        "bytes": 6996085
+      },
+      {
+        "file": "Head_Normal_Animated_WM3.png",
+        "size": [2048, 2048],
+        "bytes": 6728984
+      },
+      {
+        "file": "Head_SRMF.png",
+        "size": [2048, 2048],
+        "bytes": 9870168
+      },
+      {
+        "file": "Teeth_Color.png",
+        "size": [1024, 1024],
+        "bytes": 1088592
+      },
+      {
+        "file": "Teeth_Normal.png",
+        "size": [2048, 2048],
+        "bytes": 6638079
+      }
+    ],
+    "BoxerB": [
+      {
+        "file": "Body_Basecolor.png",
+        "size": [2048, 2048],
+        "bytes": 2619515
+      },
+      {
+        "file": "Body_Normal.png",
+        "size": [2048, 2048],
+        "bytes": 5850898
+      },
+      {
+        "file": "Body_SRMF.png",
+        "size": [2048, 2048],
+        "bytes": 8306020
+      },
+      {
+        "file": "Eyelashes_Color.png",
+        "size": [2048, 2048],
+        "bytes": 542118
+      },
+      {
+        "file": "Eyes_Color.png",
+        "size": [2048, 2048],
+        "bytes": 2532642
+      },
+      {
+        "file": "Eyes_Normal.png",
+        "size": [2048, 2048],
+        "bytes": 5745486
+      },
+      {
+        "file": "Head_Basecolor.png",
+        "size": [2048, 2048],
+        "bytes": 2633688
+      },
+      {
+        "file": "Head_Basecolor_Animated_CM1.png",
+        "size": [2048, 2048],
+        "bytes": 3914071
+      },
+      {
+        "file": "Head_Basecolor_Animated_CM2.png",
+        "size": [2048, 2048],
+        "bytes": 3788183
+      },
+      {
+        "file": "Head_Basecolor_Animated_CM3.png",
+        "size": [2048, 2048],
+        "bytes": 3061695
+      },
+      {
+        "file": "Head_Normal.png",
+        "size": [2048, 2048],
+        "bytes": 6551289
+      },
+      {
+        "file": "Head_Normal_Animated_WM1.png",
+        "size": [2048, 2048],
+        "bytes": 6859738
+      },
+      {
+        "file": "Head_Normal_Animated_WM2.png",
+        "size": [2048, 2048],
+        "bytes": 6996085
+      },
+      {
+        "file": "Head_Normal_Animated_WM3.png",
+        "size": [2048, 2048],
+        "bytes": 6728984
+      },
+      {
+        "file": "Head_SRMF.png",
+        "size": [2048, 2048],
+        "bytes": 9813803
+      },
+      {
+        "file": "Teeth_Color.png",
+        "size": [1024, 1024],
+        "bytes": 1088592
+      },
+      {
+        "file": "Teeth_Normal.png",
+        "size": [2048, 2048],
+        "bytes": 6638079
+      }
+    ],
+    "Grooms": [
+      {
+        "file": "Beard_S_Stubble_baked.png",
+        "size": [2048, 2048],
+        "bytes": 2054525
+      },
+      {
+        "file": "Eyebrows_M_Dense_baked.png",
+        "size": [4096, 4096],
+        "bytes": 1114096
+      },
+      {
+        "file": "Eyebrows_M_Thick_baked.png",
+        "size": [4096, 4096],
+        "bytes": 866675
+      },
+      {
+        "file": "Hair_S_CurlyFade_CardsAtlas_Attribute.png",
+        "size": [4096, 4096],
+        "bytes": 19459003
+      },
+      {
+        "file": "Hair_S_CurlyFade_CardsAtlas_Tangent.png",
+        "size": [512, 512],
+        "bytes": 380390
+      },
+      {
+        "file": "Hair_S_CurlyFade_baked.png",
+        "size": [2048, 2048],
+        "bytes": 4469029
+      },
+      {
+        "file": "Mustache_S_Stubble_baked.png",
+        "size": [2048, 2048],
+        "bytes": 197117
+      }
+    ]
+  }
+}
