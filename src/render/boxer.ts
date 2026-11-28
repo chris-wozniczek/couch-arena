@@ -81,24 +81,19 @@ function controlBone(joint: ControlJoint, bones: Record<string, THREE.Bone>): TH
   return bone;
 }
 
-let assetsPromise: Promise<Assets> | null = null;
-
-export function loadBoxerAssets(base: string, quality: QualityTier): Promise<Assets> {
-  assetsPromise ??= (async () => {
-    const loader = new GLTFLoader();
-    const [controls, anims, heavyweight, compact] = await Promise.all([
-      fetch(`${base}models/boxer-controls.json`).then((response) => {
-        if (!response.ok) throw new Error('Could not load boxer controls');
-        return response.json() as Promise<ControlJoint>;
-      }),
-      loader.loadAsync(`${base}models/boxer-motion.glb`),
-      loadMetaHuman(base, 'BoxerA', quality),
-      loadMetaHuman(base, 'BoxerB', quality),
-    ]);
-    const clips = new Map(anims.animations.map((c) => [c.name, c]));
-    return { controls, clips, fighters: [heavyweight, compact] };
-  })();
-  return assetsPromise;
+export async function loadBoxerAssets(base: string, quality: QualityTier): Promise<Assets> {
+  const loader = new GLTFLoader();
+  const [controls, anims, heavyweight, compact] = await Promise.all([
+    fetch(`${base}models/boxer-controls.json`).then((response) => {
+      if (!response.ok) throw new Error('Could not load boxer controls');
+      return response.json() as Promise<ControlJoint>;
+    }),
+    loader.loadAsync(`${base}models/boxer-motion.glb`),
+    loadMetaHuman(base, 'BoxerA', quality),
+    loadMetaHuman(base, 'BoxerB', quality),
+  ]);
+  const clips = new Map(anims.animations.map((c) => [c.name, c]));
+  return { controls, clips, fighters: [heavyweight, compact] };
 }
 
 export interface ArmPose {

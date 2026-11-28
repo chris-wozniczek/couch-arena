@@ -61,11 +61,20 @@ test('menu → single-player fight with synthetic keyboard input', async ({ page
 });
 
 test('fake camera: MediaPipe detects the boxer in the recorded clip', async ({ page }) => {
+  test.setTimeout(300_000);
   const errors = trackErrors(page);
   await page.goto('/?webgl&quality=low&maxfps=4');
   await expect(page.getByTestId('menu-camera-setup')).toBeVisible({ timeout: 90_000 });
   await page.getByTestId('menu-camera-setup').click();
   await expect(page.getByText(/Upper body visible|Show head, shoulders/)).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText(/Upper body visible/)).toBeVisible({ timeout: 90_000 });
+  const capture = await page.locator('#cam').evaluateHandle((video: HTMLVideoElement) => {
+    return (video.srcObject as MediaStream).getVideoTracks()[0]!;
+  });
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByTestId('menu-fight')).toBeVisible();
+  expect(await capture.evaluate((track) => track.readyState)).toBe('ended');
+  expect(await page.locator('#cam').evaluate((video: HTMLVideoElement) => video.srcObject)).toBeNull();
+  expect(page.workers()).toHaveLength(0);
   expect(errors).toEqual([]);
 });

@@ -6,7 +6,7 @@
 import * as THREE from 'three/webgpu';
 import { Arena } from '../render/arena';
 import { Boxer, loadBoxerAssets } from '../render/boxer';
-import { Engine, TIERS, type QualityTier } from '../render/engine';
+import { AUTO_TIER, Engine, TIERS, type QualityTier } from '../render/engine';
 import { FirstPersonGloves } from '../render/fpGloves';
 
 export type CameraMode = 'firstPerson' | 'side' | 'orbit' | 'replay' | 'corner' | 'overhead' | 'wide';
@@ -319,7 +319,7 @@ export class World {
       this.engine.setTier(TIERS[i + 1]!);
       this.tierCooldown = 4;
       ft.length = 0;
-    } else if (avg < 14 && i > 0 && this.tierCooldown < -20) {
+    } else if (avg < 14 && i > TIERS.indexOf(AUTO_TIER) && this.tierCooldown < -20) {
       this.engine.setTier(TIERS[i - 1]!);
       this.tierCooldown = 6;
       ft.length = 0;

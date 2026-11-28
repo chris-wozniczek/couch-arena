@@ -3,8 +3,7 @@
  *
  * - Frames are grabbed with requestVideoFrameCallback (exact capture timestamps where available) and
  *   transferred as ImageBitmaps; at most one frame is in flight so latency never queues up.
- * - Model 'auto' benchmarks HEAVY on the live feed and keeps it when it sustains real-time, otherwise
- *   falls back to FULL. The decision is cached per device/GPU.
+ * - Auto starts with FULL unless a model was explicitly chosen in camera setup.
  * - GPU delegate first, CPU fallback if the GPU context can't be created in the worker.
  */
 import type { PoseFrame, PoseSource, PoseSourceStats } from '../core/types';
@@ -15,8 +14,6 @@ export type ModelChoice = PoseModel | 'auto';
 export interface MediapipeOptions {
   model: ModelChoice;
   numPoses: number;
-  /** Heavy is kept when its p90 inference time is below this budget (ms). */
-  heavyBudgetMs: number;
 }
 
 export interface BenchResult {
@@ -26,7 +23,7 @@ export interface BenchResult {
   frames: number;
 }
 
-const CACHE_KEY = 'ca.pose.bench.v1';
+const CACHE_KEY = 'ca.pose.model.v1';
 
 const percentile = (xs: number[], p: number): number => {
   const s = [...xs].sort((a, b) => a - b);
@@ -42,7 +39,7 @@ type RvfcVideo = HTMLVideoElement & {
 export class MediapipeSource implements PoseSource {
   readonly kind = 'mediapipe' as const;
   stats: PoseSourceStats = { fps: 0, inferenceMs: 0, pipelineMs: 0, backend: 'loading' };
-  model: PoseModel = 'heavy';
+  model: PoseModel = 'full';
   delegate: Delegate = 'GPU';
   bench: BenchResult[] = [];
   private worker: Worker | null = null;
@@ -65,7 +62,7 @@ export class MediapipeSource implements PoseSource {
     private video: HTMLVideoElement,
     opts: Partial<MediapipeOptions> = {},
   ) {
-    this.opts = { model: 'auto', numPoses: 1, heavyBudgetMs: 24, ...opts };
+    this.opts = { model: 'auto', numPoses: 1, ...opts };
   }
 
   onFrame(cb: (f: PoseFrame) => void): () => void {
@@ -101,10 +98,12 @@ export class MediapipeSource implements PoseSource {
 
   private async initWithFallback(model: PoseModel): Promise<void> {
     let r = await this.init(model, 'GPU');
+    if (!this.running) return;
     if (r.type === 'error') {
       console.warn('[pose] GPU delegate failed, using CPU:', r.message);
       r = await this.init(model, 'CPU');
     }
+    if (!this.running) return;
     if (r.type === 'error') {
       this.lastError = r.message;
       this.stats.backend = 'failed';
@@ -127,20 +126,11 @@ export class MediapipeSource implements PoseSource {
       this.onMessage({ type: 'error', message: e.message || 'Pose worker failed to load', fatal: true });
     };
     const cacheKey = `${CACHE_KEY}:${navigator.userAgent}`;
-    let model: PoseModel = this.opts.model === 'auto' ? 'heavy' : this.opts.model;
+    let model: PoseModel = this.opts.model === 'auto' ? 'full' : this.opts.model;
     const cached = this.opts.model === 'auto' ? localStorage.getItem(cacheKey) : null;
     if (cached === 'full' || cached === 'heavy') model = cached;
     await this.initWithFallback(model);
-    this.loop();
-    if (this.opts.model === 'auto' && !cached) {
-      const heavy = await this.benchmark(45);
-      this.bench.push(heavy);
-      if (heavy.p90 > this.opts.heavyBudgetMs) {
-        await this.initWithFallback('full');
-        this.bench.push(await this.benchmark(45));
-      }
-      localStorage.setItem(cacheKey, this.model);
-    }
+    if (this.running) this.loop();
   }
 
   /** Measures inference time over `frames` live frames with the currently loaded model. */
@@ -270,9 +260,11 @@ export class MediapipeSource implements PoseSource {
     const v = this.video as RvfcVideo;
     if (v.cancelVideoFrameCallback) v.cancelVideoFrameCallback(this.rvfc);
     else clearTimeout(this.rvfc);
-    this.worker?.postMessage({ type: 'close' });
     this.worker?.terminate();
     this.worker = null;
+    this.readyResolve?.({ type: 'error', message: 'Camera stopped', fatal: true });
+    this.readyResolve = null;
+    this.benchSink = null;
     this.listeners.clear();
   }
 }

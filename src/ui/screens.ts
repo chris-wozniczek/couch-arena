@@ -83,7 +83,7 @@ export function cameraSetup(
   const modelSel = h(
     'select',
     { 'aria-label': 'Model' },
-    h('option', { value: 'auto' }, 'Auto (benchmark: HEAVY if real-time, else FULL)'),
+    h('option', { value: 'auto' }, 'Auto (FULL unless a model was saved)'),
     h('option', { value: 'heavy' }, 'HEAVY (best accuracy)'),
     h('option', { value: 'full' }, 'FULL (faster)'),
   );
@@ -126,11 +126,18 @@ export function cameraSetup(
     try {
       if (cam && id && cam.deviceId === id) return;
       stopCamera(cam);
-      cam = await openCamera(id);
+      const opened = await openCamera(id);
+      if (!alive) {
+        stopCamera(opened);
+        return;
+      }
+      cam = opened;
+      onCamera(cam);
       input.video.srcObject = cam.stream;
       await input.video.play();
-      onCamera(cam);
+      if (!alive) return;
       await refreshList();
+      if (!alive) return;
       const m = modelSel.value as 'auto' | 'full' | 'heavy';
       await input.useCamera(m);
     } catch (e) {

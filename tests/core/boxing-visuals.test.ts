@@ -11,10 +11,18 @@ import {
   sampleBoxingMotion,
   sampleBoxingReaction,
 } from '../../src/render/boxing-mocap';
+import { AUTO_TIER, renderPixelRatio, TIERS } from '../../src/render/engine';
 import { stanceFoot } from '../../src/render/footwork';
 import { gloveGeometry } from '../../src/render/gloves';
 
 describe('boxing visual assets', () => {
+  it('bounds physical render pixels on a high-DPI display at every tier', () => {
+    const width = 3840;
+    const height = 2160;
+    const pixels = TIERS.map((tier) => width * height * renderPixelRatio(tier, 2, width, height) ** 2);
+    expect(pixels.map(Math.round)).toEqual([3_686_400, 2_073_600, 1_440_000, 518_400]);
+    expect(renderPixelRatio(AUTO_TIER, 2, 1280, 720)).toBe(1);
+  });
   it('shares a compact glove sculpt with distinct leather, wrap and seam groups', () => {
     const g = gloveGeometry();
     g.computeBoundingBox();

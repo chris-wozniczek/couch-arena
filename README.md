@@ -60,8 +60,8 @@ URL flags: `?input=synthetic` for keyboard/synthetic input, `?webgl` to force th
 
 - **The game logic is portable.** Everything in `src/core` is pure, typed TypeScript with no dependency on the camera, DOM or renderer, so it can be ported to Swift, or run in a WKWebView where Apple Vision provides landmarks. `PoseSource` (`src/core/types.ts`) is the only seam a native bridge needs to implement.
 - **Latency.** Pose inference runs in a Web Worker and never blocks rendering. Landmarks are One-Euro filtered and extrapolated ahead by the measured pipeline latency (capped at 90 ms). The debug HUD (**D**) shows render fps, tracking fps, inference ms, capture→result time, an end-to-end estimate, a flash test, JS heap and a skeleton overlay.
-- **Model choice.** The camera setup screen benchmarks HEAVY against FULL on your machine. Auto picks HEAVY when its p90 fits the real-time budget and FULL otherwise, and caches the choice. You can override it manually.
-- **Quality.** Rendering runs at maximum quality by default. Adaptive quality only steps down when frame time stays over budget. Tracking pauses while the tab is hidden.
+- **Model choice.** Auto starts with the smaller FULL model. Camera Setup still lets you benchmark both models or explicitly select and save HEAVY. Returning to the menu releases the camera and inference worker.
+- **Quality.** Auto starts at Medium and can lower to Low when frame time stays over budget. High and Ultra remain available with `?quality=high` and `?quality=ultra`. Every tier caps render resolution even on large displays. Tracking pauses while the tab is hidden.
 - **Online authority.** Each client is authoritative over its own punches. The defender resolves blocks and slips at the attacker's timestamp using its own pose history (`src/core/netcode.ts`). Disconnects trigger ICE restart and re-signaling via a room epoch.
 - **Anti-cheat basics.** The server issues a result ticket when a match starts. When a score is submitted, the server checks duration, punch rates, peak speed and score consistency before accepting it, and it rate-limits per player.
 

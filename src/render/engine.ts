@@ -36,6 +36,13 @@ import { smaa } from 'three/addons/tsl/display/SMAANode.js';
 
 export type QualityTier = 'ultra' | 'high' | 'medium' | 'low';
 export const TIERS: readonly QualityTier[] = ['ultra', 'high', 'medium', 'low'];
+export const AUTO_TIER: QualityTier = 'medium';
+
+export function renderPixelRatio(tier: QualityTier, dpr: number, width: number, height: number): number {
+  const nativeCap = { ultra: 2, high: 1.5, medium: 1, low: 0.5 }[tier];
+  const pixelCap = { ultra: 3_686_400, high: 2_073_600, medium: 1_440_000, low: 518_400 }[tier];
+  return Math.min(dpr, nativeCap, Math.sqrt(pixelCap / Math.max(1, width * height)));
+}
 
 export interface EngineInfo {
   backend: 'WebGPU' | 'WebGL2';
@@ -47,7 +54,7 @@ export class Engine {
   pipeline!: THREE.RenderPipeline;
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.03, 120);
-  info: EngineInfo = { backend: 'WebGL2', tier: 'ultra' };
+  info: EngineInfo = { backend: 'WebGL2', tier: AUTO_TIER };
   /** Post uniforms, animated by gameplay. */
   fx = {
     blur: uniform(0),
@@ -97,9 +104,6 @@ export class Engine {
 
   private applyTier(): void {
     const { tier } = this.info;
-    const dpr = Math.min(window.devicePixelRatio, 2);
-    const ratio = { ultra: dpr, high: Math.min(dpr, 1.5), medium: 1, low: 0.5 }[tier];
-    this.renderer.setPixelRatio(ratio);
     if (this.aoPass) this.aoPass.resolutionScale = tier === 'low' ? 0.25 : tier === 'medium' ? 0.5 : 1;
     this.resize();
   }
@@ -179,6 +183,8 @@ export class Engine {
   resize(): void {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
+    const ratio = renderPixelRatio(this.info.tier, window.devicePixelRatio, w, h);
+    if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();

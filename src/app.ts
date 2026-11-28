@@ -19,7 +19,7 @@ import { SingleMode } from './game/modes/single';
 import { World } from './game/world';
 import { api, backendAvailable, clientKey, convex, ensurePlayer, nickname, setNickname } from './net/backend';
 import { PeerLink } from './net/peer';
-import type { OpenCamera } from './tracking/camera';
+import { stopCamera, type OpenCamera } from './tracking/camera';
 import { DebugHud } from './ui/debug';
 import { h, toast } from './ui/dom';
 import { HighlightRecorder } from './ui/recorder';
@@ -220,8 +220,12 @@ export class App {
   private async menu(silent = false): Promise<void> {
     this.link?.close();
     this.link = null;
+    this.show(null);
     this.pip.classList.add('hidden');
     this.hudRoot.classList.add('hidden');
+    stopCamera(this.cam);
+    this.cam = null;
+    this.input.video.srcObject = null;
     this.input.setPlayers(1);
     if (!this.input.synthetic) await this.input.useSynthetic(1);
     this.input.synthetic!.autoplay = true;

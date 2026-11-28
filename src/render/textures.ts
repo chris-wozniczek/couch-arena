@@ -197,16 +197,21 @@ export function bannerTexture(text: string, bg: string, fg: string, w = 2048, h 
 }
 
 const photoLoader = new THREE.TextureLoader();
+const photos = new Map<string, THREE.Texture>();
 
 /**
  * Photo-scanned PBR map from `public/textures` (CC0, Poly Haven). Returns immediately; the image streams in
- * and the material updates when it arrives (the browser cache dedupes repeat loads of the same file).
+ * and the material updates when it arrives.
  */
 export function photoTexture(name: string, srgb = false, repeat = 1): THREE.Texture {
+  const key = `${name}/${srgb}/${repeat}`;
+  const existing = photos.get(key);
+  if (existing) return existing;
   const t = photoLoader.load(`${import.meta.env.BASE_URL}textures/${name}.webp`);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 16;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   t.repeat.set(repeat, repeat);
+  photos.set(key, t);
   return t;
 }
