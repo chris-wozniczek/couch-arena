@@ -89,14 +89,14 @@ function closeNeckline(body, head) {
   }
 }
 
-function hideSkinUnderGloves({ primitive, joints }) {
+function hideSkinUnderGear({ primitive, joints }, anchor) {
   const influences = primitive.getAttribute('JOINTS_0');
   const weights = primitive.getAttribute('WEIGHTS_0');
-  const insideGloves = new Set();
+  const coveredJoints = new Set();
   for (const joint of joints) {
     for (let node = joint; node; node = node.getParentNode()) {
-      if (/^hand_[lr]$/.test(node.getName())) {
-        insideGloves.add(joint);
+      if (anchor.test(node.getName())) {
+        coveredJoints.add(joint);
         break;
       }
     }
@@ -106,7 +106,7 @@ function hideSkinUnderGloves({ primitive, joints }) {
     return (
       influences
         .getElement(i, [])
-        .reduce((sum, j, k) => sum + (insideGloves.has(joints[j]) ? blend[k] : 0), 0) >= 0.8
+        .reduce((sum, j, k) => sum + (coveredJoints.has(joints[j]) ? blend[k] : 0), 0) >= 0.8
     );
   });
   const indices = primitive.getIndices();
@@ -117,7 +117,7 @@ function hideSkinUnderGloves({ primitive, joints }) {
       output.push(input[i], input[i + 1], input[i + 2]);
     }
   }
-  if (output.length === input.length) throw new Error('No glove-covered triangles found');
+  if (output.length === input.length) throw new Error(`No gear-covered triangles found for ${anchor}`);
   indices.setArray(input.constructor.from(output));
 }
 
@@ -160,7 +160,8 @@ for (const name of ['BoxerA', 'BoxerB']) {
   const root = doc.getRoot();
   const body = surface(root, 'body');
   closeNeckline(body, surface(root, 'head'));
-  hideSkinUnderGloves(body);
+  hideSkinUnderGear(body, /^hand_[lr]$/);
+  hideSkinUnderGear(body, /^foot_[lr]$/);
   for (const skin of root.listSkins()) compactSkin(doc, skin);
   for (const node of root.listNodes().filter((joint) => faceJoint.test(joint.getName()))) node.dispose();
   for (const mesh of root.listMeshes()) {

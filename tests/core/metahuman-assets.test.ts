@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 describe('packed MetaHuman geometry', () => {
   it.each(['BoxerA', 'BoxerB'])(
-    '%s closes the neckline in the skinned pose and hides hands',
+    '%s closes the neckline in the skinned pose and hides hands and feet',
     async (fighter) => {
       await MeshoptDecoder.ready;
       const io = new NodeIO()
@@ -73,6 +73,22 @@ describe('packed MetaHuman geometry', () => {
         if (covered[indices[i]!] && covered[indices[i + 1]!] && covered[indices[i + 2]!]) exposed++;
       }
       expect(exposed).toBe(0);
+
+      const insideBoot = Array.from(
+        { length: positions(body).getCount() },
+        (_, i) =>
+          skinWeights(body, i).reduce(
+            (blend, { bone, weight }) => (/^(foot|ball)_[lr]$/.test(bone.getName()) ? blend + weight : blend),
+            0,
+          ) >= 0.82,
+      );
+      let exposedFeet = 0;
+      for (let i = 0; i < indices.length; i += 3) {
+        if (insideBoot[indices[i]!] && insideBoot[indices[i + 1]!] && insideBoot[indices[i + 2]!]) {
+          exposedFeet++;
+        }
+      }
+      expect(exposedFeet).toBe(0);
     },
   );
 });
