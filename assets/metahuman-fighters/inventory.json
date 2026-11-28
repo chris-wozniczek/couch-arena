@@ -2,15 +2,15 @@
   "glb": [
     {
       "file": "BoxerA.glb",
-      "bytes": 52159508,
-      "sha256": "2f2a95ee9cd7164bf09927d523762bc8aff7012315edc2dc68aedc5c946ffd3f",
+      "bytes": 29355268,
+      "sha256": "039605015f9cf21fa68e2d645d0cc9270ea6e90f5a9b51a0a18e50ca144aff60",
       "triangles": 74622,
       "materials": ["head", "body", "teeth", "eyes"],
       "images": [
         {
           "name": "Head_Basecolor",
           "size": [2048, 2048],
-          "bytes": 775600,
+          "bytes": 707422,
           "mime": "image/jpeg"
         },
         {
@@ -94,8 +94,8 @@
     },
     {
       "file": "BoxerB.glb",
-      "bytes": 55364776,
-      "sha256": "2b6cf58c9e5532e344e6aff53d051758d1e7ec017667185c5b770c6f2e9cd4d1",
+      "bytes": 32629444,
+      "sha256": "8aa719398d701ae62da9a4e9c200d9492b2d0eab35f2f1e11e4d0ce75dbd09a6",
       "triangles": 88376,
       "materials": ["head", "body", "teeth", "eyes", "curly fade cards"],
       "images": [
@@ -216,7 +216,7 @@
       {
         "file": "Eyes_Color.png",
         "size": [2048, 2048],
-        "bytes": 2568528
+        "bytes": 2569208
       },
       {
         "file": "Eyes_Normal.png",
@@ -226,22 +226,22 @@
       {
         "file": "Head_Basecolor.png",
         "size": [2048, 2048],
-        "bytes": 2937320
+        "bytes": 2937342
       },
       {
         "file": "Head_Basecolor_Animated_CM1.png",
         "size": [2048, 2048],
-        "bytes": 4214814
+        "bytes": 4214846
       },
       {
         "file": "Head_Basecolor_Animated_CM2.png",
         "size": [2048, 2048],
-        "bytes": 4055826
+        "bytes": 4056103
       },
       {
         "file": "Head_Basecolor_Animated_CM3.png",
         "size": [2048, 2048],
-        "bytes": 3364762
+        "bytes": 3364774
       },
       {
         "file": "Head_Normal.png",
@@ -303,7 +303,7 @@
       {
         "file": "Eyes_Color.png",
         "size": [2048, 2048],
-        "bytes": 2532642
+        "bytes": 2532665
       },
       {
         "file": "Eyes_Normal.png",
@@ -313,22 +313,22 @@
       {
         "file": "Head_Basecolor.png",
         "size": [2048, 2048],
-        "bytes": 2633688
+        "bytes": 2633689
       },
       {
         "file": "Head_Basecolor_Animated_CM1.png",
         "size": [2048, 2048],
-        "bytes": 3914071
+        "bytes": 3914078
       },
       {
         "file": "Head_Basecolor_Animated_CM2.png",
         "size": [2048, 2048],
-        "bytes": 3788183
+        "bytes": 3788180
       },
       {
         "file": "Head_Basecolor_Animated_CM3.png",
         "size": [2048, 2048],
-        "bytes": 3061695
+        "bytes": 3061699
       },
       {
         "file": "Head_Normal.png",
@@ -368,9 +368,9 @@
     ],
     "Grooms": [
       {
-        "file": "Beard_S_Stubble_baked.png",
+        "file": "Beard_M_Stubble_baked.png",
         "size": [2048, 2048],
-        "bytes": 2054525
+        "bytes": 1577874
       },
       {
         "file": "Eyebrows_M_Dense_baked.png",
