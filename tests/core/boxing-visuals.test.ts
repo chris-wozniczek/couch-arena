@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { Bone, Group, SkinnedMesh } from 'three/webgpu';
 import { snapshotPose } from '../../src/render/animators';
+import { addBoxingKit } from '../../src/render/boxer-kit';
 import {
   HIPS_Y,
   LEFT_ANKLE,
@@ -21,6 +23,43 @@ describe('boxing visual assets', () => {
     expect(g.groups).toHaveLength(3);
     expect(g.index).not.toBeNull();
     expect(g).toBe(gloveGeometry());
+  });
+
+  it('fits independent trunk legs to the thigh joints with normalized weights', () => {
+    const model = new Group();
+    const bones: Record<string, Bone> = {};
+    for (const [name, x, y, z] of [
+      ['pelvis', 0, 1, 0],
+      ['spine_01', 0, 1.05, 0],
+      ['thigh_l', 0.1, 1, 0],
+      ['thigh_r', -0.1, 1, 0],
+      ['calf_l', 0.12, 0.52, 0],
+      ['calf_r', -0.12, 0.52, 0],
+      ['foot_l', 0.14, 0.09, 0],
+      ['foot_r', -0.14, 0.09, 0],
+      ['ball_l', 0.14, 0.01, 0.15],
+      ['ball_r', -0.14, 0.01, 0.15],
+    ] as const) {
+      const bone = new Bone();
+      bone.position.set(x, y, z);
+      model.add(bone);
+      bones[name] = bone;
+    }
+    addBoxingKit(model, bones, 0xa91e37);
+    const trunks = model.getObjectByName('Boxing trunks') as SkinnedMesh;
+    expect(trunks.isSkinnedMesh).toBe(true);
+    const pos = trunks.geometry.getAttribute('position');
+    const weight = trunks.geometry.getAttribute('skinWeight');
+    const joint = trunks.geometry.getAttribute('skinIndex');
+    const hems = new Set<number>();
+    for (let i = 0; i < pos.count; i++) {
+      expect(weight.getX(i) + weight.getY(i) + weight.getZ(i)).toBeCloseTo(1, 5);
+      if (pos.getY(i) < 0.68) {
+        expect(weight.getZ(i)).toBe(1);
+        hems.add(joint.getZ(i));
+      }
+    }
+    expect([...hems]).toEqual([2, 3]);
   });
 
   it('stages the feet and lifts only the swinging foot during a step', () => {

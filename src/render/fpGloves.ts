@@ -6,7 +6,7 @@ import * as THREE from 'three/webgpu';
 import type { BodyFeatures } from '../core/body';
 import type { Hand } from '../core/types';
 import { trackedRoll } from './animators';
-import { makeGlove, orientGlove } from './gloves';
+import { GLOVE_INSET, makeGlove, orientGlove } from './gloves';
 
 const SHOULDER_OFFSET = new THREE.Vector3(0, -0.3, -0.12);
 const UP = new THREE.Vector3(0, 1, 0);
@@ -76,14 +76,15 @@ export class FirstPersonGloves {
       const len = Math.max(0.05, dir.length());
       dir.normalize();
       const g = this.gloves[h];
-      g.position.copy(w).addScaledVector(dir, 0.07);
+      g.position.copy(w).addScaledVector(dir, GLOVE_INSET * 0.93);
       const lateral = Math.abs(a.wrist.x - a.shoulder.x);
       const want = trackedRoll(a.extension, lateral);
       this.roll[h] += (want - this.roll[h]) * Math.min(1, dt * 20);
       orientGlove(g.quaternion, dir, UP, FORWARD, this.roll[h], h);
       const arm = this.arms[h];
-      arm.position.copy(e).addScaledVector(dir, len / 2);
-      arm.scale.set(1, len * 0.9, 1);
+      const forearm = Math.max(0.04, len - 0.035);
+      arm.position.copy(e).addScaledVector(dir, forearm / 2);
+      arm.scale.set(1, forearm, 1);
       arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
       g.getWorldPosition(this.world[h]);
     }

@@ -38,10 +38,10 @@ import {
   sampleBoxingReaction,
 } from './boxing-mocap';
 import { stanceFoot } from './footwork';
-import { makeGlove, orientGlove } from './gloves';
+import { GLOVE_INSET, makeGlove, orientGlove } from './gloves';
 import { loadMetaHuman, MetaHumanRig } from './metahuman';
 import type { QualityTier } from './engine';
-import { addBoxingBoots } from './boxer-kit';
+import { addBoxingKit } from './boxer-kit';
 
 interface Assets {
   controls: ControlJoint;
@@ -297,8 +297,6 @@ export class Boxer {
     this.rig = new MetaHumanRig(fighter, this.root, this.bones);
     const head = this.rig.bones['head']!.getWorldPosition(new THREE.Vector3());
     const pelvis = this.rig.bones['pelvis']!.getWorldPosition(new THREE.Vector3());
-    const thigh = this.rig.bones['thigh_l']!.getWorldPosition(new THREE.Vector3());
-    const knee = this.rig.bones['calf_l']!.getWorldPosition(new THREE.Vector3());
     for (const k of Object.keys(BRUISE_SITES) as BruiseSite[]) this.bruise[k] = floatUniform();
     fighter.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -317,8 +315,6 @@ export class Boxer {
                   skinned.skeleton.bones[0]!.matrixWorld.clone().multiply(skinned.skeleton.boneInverses[0]!),
                   head,
                   pelvis,
-                  thigh.distanceTo(knee),
-                  opts.trunkTint,
                 )
               : src.clone();
           c.envMapIntensity = 1.0;
@@ -328,7 +324,7 @@ export class Boxer {
         if (mats.length === 1) m.material = (m.material as unknown as THREE.Material[])[0]!;
       }
     });
-    addBoxingBoots(fighter, this.rig.bones, opts.trunkTint);
+    addBoxingKit(fighter, this.rig.bones, opts.trunkTint);
     this.mixer = new THREE.AnimationMixer(this.model);
     for (const [name, clip] of assets.clips) this.actions.set(name, this.mixer.clipAction(clip));
     const idle = this.actions.get('Idle_Loop');
@@ -348,8 +344,8 @@ export class Boxer {
     const knuckle = this.rig.bones['middle_01_l']!.getWorldPosition(new THREE.Vector3());
     const handScale = THREE.MathUtils.clamp(wrist.distanceTo(knuckle) / 0.1, 0.95, 1.14);
     this.gloveL.scale.setScalar(handScale);
-    this.gloveR.scale.setScalar(handScale);
-    this.gloveInset = 0.072 * handScale;
+    this.gloveR.scale.multiplyScalar(handScale);
+    this.gloveInset = GLOVE_INSET * handScale;
     this.root.add(this.gloveL, this.gloveR);
     this.measure();
     this.update(0);
@@ -364,8 +360,6 @@ export class Boxer {
     bind: THREE.Matrix4,
     head: THREE.Vector3,
     pelvis: THREE.Vector3,
-    thigh: number,
-    tint: number,
   ): THREE.MeshPhysicalNodeMaterial {
     const m = new THREE.MeshPhysicalNodeMaterial();
     m.name = src.name;
@@ -396,30 +390,14 @@ export class Boxer {
       purple = purple.add(mask.mul(tslSmoothstep(0.35, 1, u)));
     }
     const base = materialColor.rgb;
-    const waist = pelvis.y + 0.145;
-    const hem = pelvis.y - thigh * 0.53;
-    const trunks =
-      src.name === 'body'
-        ? tslSmoothstep(hem, hem + 0.009, p.y)
-            .mul(float(1).sub(tslSmoothstep(waist, waist + 0.007, p.y)))
-            .mul(float(1).sub(tslSmoothstep(0.29, 0.31, p.x.abs())))
-        : float(0);
-    const waistband = tslSmoothstep(waist - 0.062, waist - 0.059, p.y);
-    const piping = tslSmoothstep(hem + 0.009, hem + 0.013, p.y).mul(
-      float(1).sub(tslSmoothstep(hem + 0.019, hem + 0.023, p.y)),
-    );
-    const tc = new THREE.Color(tint);
-    const fabric = vec3(tc.r, tc.g, tc.b).mul(grain.mul(0.38).add(0.72));
-    const trunkColor = mix(fabric, vec3(0.48, 0.34, 0.17), waistband.add(piping).clamp(0, 1));
     // Warm the skin slightly (blood under the surface) and deepen it where sweat collects.
     const skin = base.mul(vec3(1.04, 0.98, 0.95));
     const red = mix(skin, skin.mul(vec3(1.05, 0.55, 0.5)), redness.clamp(0, 1).mul(0.75));
     const bruised = mix(red, skin.mul(vec3(0.42, 0.26, 0.36)), purple.clamp(0, 1).mul(0.8));
-    m.colorNode = mix(bruised, trunkColor, trunks);
-    // Sweat: a thin wet clearcoat that builds over the fight, breaking up with noise; satin trunks shine.
+    m.colorNode = bruised;
     const wet = mx_noise_float(p.mul(28)).mul(0.5).add(0.5);
-    m.clearcoatNode = mix(this.sweat.mul(wet.mul(0.5).add(0.5)).mul(0.7).add(0.06), float(0.55), trunks);
-    m.clearcoatRoughnessNode = mix(float(0.3).sub(this.sweat.mul(0.12)), float(0.35), trunks);
+    m.clearcoatNode = this.sweat.mul(wet.mul(0.5).add(0.5)).mul(0.7).add(0.06);
+    m.clearcoatRoughnessNode = float(0.3).sub(this.sweat.mul(0.12));
     return m;
   }
 

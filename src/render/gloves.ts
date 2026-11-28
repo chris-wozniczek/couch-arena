@@ -4,14 +4,17 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { photoTexture } from './textures';
 
 const profile = [
-  [-0.088, 0.025, 0.028, -0.004],
-  [-0.065, 0.047, 0.037, -0.003],
-  [-0.025, 0.056, 0.045, 0.001],
-  [0.028, 0.065, 0.054, 0.008],
-  [0.07, 0.062, 0.049, 0.005],
-  [0.096, 0.035, 0.033, -0.005],
-  [0.105, 0.003, 0.004, -0.01],
+  [-0.071, 0.025, 0.025, 0],
+  [-0.049, 0.045, 0.032, 0],
+  [-0.015, 0.054, 0.042, 0.004],
+  [0.037, 0.062, 0.051, 0.01],
+  [0.071, 0.06, 0.047, 0.007],
+  [0.086, 0.051, 0.039, 0.005],
+  [0.095, 0.032, 0.025, 0.004],
+  [0.099, 0, 0, 0.004],
 ] as const;
+
+export const GLOVE_INSET = 0.062;
 
 function pad(x: number, y: number, z: number): THREE.Vector3 {
   let i = 1;
@@ -19,7 +22,7 @@ function pad(x: number, y: number, z: number): THREE.Vector3 {
   const [za, xa, ya, ca] = profile[i - 1]!;
   const [zb, xb, yb, cb] = profile[i]!;
   const t = THREE.MathUtils.clamp((z - za) / (zb - za), 0, 1);
-  const form = (n: number) => Math.sign(n) * Math.pow(Math.abs(n), 0.76);
+  const form = (n: number) => Math.sign(n) * Math.pow(Math.abs(n), 0.73);
   return new THREE.Vector3(
     form(x) * THREE.MathUtils.lerp(xa, xb, t),
     form(y) * THREE.MathUtils.lerp(ya, yb, t) + THREE.MathUtils.lerp(ca, cb, t),
@@ -35,7 +38,7 @@ function tube(points: THREE.Vector3[], width: number, closed = false): THREE.Tub
 function oval(x: number, y: number, z: number, pitch = 0): THREE.Vector3[] {
   return Array.from({ length: 24 }, (_, i) => {
     const a = (i * Math.PI) / 12;
-    return new THREE.Vector3(Math.cos(a) * x, Math.sin(a) * y - 0.005, z + (i / 24 - 0.5) * pitch);
+    return new THREE.Vector3(Math.cos(a) * x, Math.sin(a) * y, z + (i / 24 - 0.5) * pitch);
   });
 }
 
@@ -44,37 +47,38 @@ let geometry: THREE.BufferGeometry | undefined;
 /** Knuckles +z, back of hand +y, left thumb −x; right-hand meshes mirror x. */
 export function gloveGeometry(): THREE.BufferGeometry {
   if (geometry) return geometry;
-  const fist = new THREE.SphereGeometry(1, 32, 22);
+  const fist = new THREE.SphereGeometry(1, 32, 30);
   const p = fist.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i);
     const y = p.getZ(i);
     const z = -p.getY(i);
     const angle = Math.atan2(y, x);
-    const v = pad(Math.cos(angle), Math.sin(angle), 0.0085 + 0.0965 * z);
+    const v = pad(Math.cos(angle), Math.sin(angle), 0.014 + 0.085 * z);
     if (Math.abs(z) > 0.9999) {
       v.x = 0;
-      v.y = z < 0 ? -0.004 : -0.01;
+      v.y = z < 0 ? 0 : 0.004;
     }
     p.setXYZ(i, v.x, v.y, v.z);
   }
   fist.computeVertexNormals();
-  const thumb = new THREE.CapsuleGeometry(0.021, 0.048, 4, 12);
+  const thumb = new THREE.CapsuleGeometry(0.024, 0.046, 5, 16);
   thumb.rotateX(Math.PI / 2);
-  thumb.rotateY(0.24);
-  thumb.translate(-0.049, -0.021, -0.001);
-  const cuff = new THREE.CylinderGeometry(0.048, 0.041, 0.071, 24);
+  thumb.rotateY(0.33);
+  thumb.scale(0.94, 0.76, 1.08);
+  thumb.translate(-0.049, -0.021, -0.002);
+  const cuff = new THREE.CylinderGeometry(0.047, 0.055, 0.083, 24, 1, true);
   cuff.rotateX(Math.PI / 2);
-  cuff.scale(1, 0.8, 1);
-  cuff.translate(0, -0.005, -0.079);
-  const wrap = new THREE.CylinderGeometry(0.044, 0.042, 0.039, 24);
+  cuff.scale(1, 0.93, 1);
+  cuff.translate(0, 0, -0.0745);
+  const wrap = new THREE.CylinderGeometry(0.05, 0.055, 0.043, 24, 1, true);
   wrap.rotateX(Math.PI / 2);
-  wrap.scale(1, 0.97, 1);
-  wrap.translate(0, -0.005, -0.127);
+  wrap.scale(1, 0.94, 1);
+  wrap.translate(0, 0, -0.1355);
   const wraps: THREE.BufferGeometry[] = [wrap];
   for (let i = 0; i < 4; i++) {
-    const radius = 0.0427 + i * 0.0006;
-    wraps.push(tube(oval(radius, radius * 0.97, -0.143 + 0.009 * i, 0.009), 0.0017));
+    const radius = 0.055 - i * 0.001;
+    wraps.push(tube(oval(radius, radius * 0.94, -0.153 + 0.01 * i, 0.009), 0.0014));
   }
 
   const panel = (a: number, z: number) => pad(Math.cos(a), Math.sin(a), z);
@@ -82,7 +86,22 @@ export function gloveGeometry(): THREE.BufferGeometry {
     const a = -0.42 + (i / 23) * 4;
     return panel(a, 0.049 + Math.sin(a) * 0.018);
   });
-  const seams = [tube(line, 0.0015), tube(oval(0.041, 0.033, -0.112), 0.0022, true)];
+  const seams: THREE.BufferGeometry[] = [tube(line, 0.0015), tube(oval(0.055, 0.051, -0.115), 0.0021, true)];
+  const lacePanel = new THREE.BoxGeometry(0.047, 0.006, 0.074, 1, 1, 1);
+  lacePanel.rotateX(-0.08);
+  lacePanel.translate(0, -0.047, -0.072);
+  seams.push(lacePanel);
+  for (let i = 0; i < 5; i++) {
+    const z = -0.104 + i * 0.012;
+    const y = -0.052 + i * 0.00085;
+    wraps.push(tube([new THREE.Vector3(-0.017, y, z), new THREE.Vector3(0.017, y, z + 0.009)], 0.00155));
+    wraps.push(
+      tube(
+        [new THREE.Vector3(0.017, y - 0.001, z), new THREE.Vector3(-0.017, y - 0.001, z + 0.009)],
+        0.00155,
+      ),
+    );
+  }
   for (let i = 0; i < 17; i++) {
     const a = -0.37 + i * 0.235;
     const stitch = [panel(a, 0.042 + Math.sin(a) * 0.018), panel(a + 0.061, 0.043 + Math.sin(a) * 0.018)];
@@ -99,12 +118,12 @@ export function gloveGeometry(): THREE.BufferGeometry {
 export function leatherMaterial(color: number): THREE.MeshPhysicalMaterial {
   return new THREE.MeshPhysicalMaterial({
     color,
-    roughness: 0.69,
+    roughness: 0.58,
     roughnessMap: photoTexture('leather_red_02_rough', false, 2),
     normalMap: photoTexture('leather_red_02_nor_gl', false, 2),
     normalScale: new THREE.Vector2(0.46, 0.46),
-    clearcoat: 0.38,
-    clearcoatRoughness: 0.3,
+    clearcoat: 0.49,
+    clearcoatRoughness: 0.27,
     sheen: 0.25,
     sheenRoughness: 0.5,
     sheenColor: new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.35),
