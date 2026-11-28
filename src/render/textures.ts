@@ -88,29 +88,37 @@ export function noiseRoughness(
   return t;
 }
 
-/** Ring canvas: off-white canvas weave with a big center logo and worn scuffs. */
-export function matTexture(size = 2048): THREE.CanvasTexture {
+/** Ring canvas with printed ink, weave, seams and worn scuffs. */
+export function matTexture(size = 1024): THREE.CanvasTexture {
   const [c, ctx] = canvas(size, size);
-  ctx.fillStyle = '#d9d4c8';
+  ctx.fillStyle = '#264a80';
   ctx.fillRect(0, 0, size, size);
   // weave
-  for (let i = 0; i < 40000; i++) {
+  for (let i = 0; i < 22000; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
     ctx.fillStyle = `rgba(${Math.random() < 0.5 ? '60,55,50' : '255,255,250'},${0.03 + Math.random() * 0.04})`;
     ctx.fillRect(x, y, 2 + Math.random() * 6, 1.2);
   }
+  ctx.strokeStyle = 'rgba(9, 27, 51, 0.21)';
+  ctx.lineWidth = size * 0.0015;
+  for (const x of [0.22, 0.78]) {
+    ctx.beginPath();
+    ctx.moveTo(size * x, 0);
+    ctx.lineTo(size * x, size);
+    ctx.stroke();
+  }
   // scuffs around the center
   for (let i = 0; i < 260; i++) {
     const a = Math.random() * Math.PI * 2;
     const r = Math.random() * size * 0.35;
-    ctx.fillStyle = `rgba(80,70,60,${0.02 + Math.random() * 0.05})`;
+    ctx.fillStyle = `rgba(14,30,52,${0.025 + Math.random() * 0.065})`;
     ctx.beginPath();
     ctx.ellipse(
       size / 2 + Math.cos(a) * r,
       size / 2 + Math.sin(a) * r,
-      10 + Math.random() * 60,
-      4 + Math.random() * 14,
+      5 + Math.random() * 30,
+      2 + Math.random() * 7,
       Math.random() * 3,
       0,
       7,
@@ -121,7 +129,7 @@ export function matTexture(size = 2048): THREE.CanvasTexture {
   ctx.save();
   ctx.translate(cx, cx);
   ctx.globalAlpha = 0.9;
-  ctx.fillStyle = '#b3122a';
+  ctx.fillStyle = '#9f263a';
   ctx.beginPath();
   ctx.arc(0, 0, size * 0.2, 0, Math.PI * 2);
   ctx.fill();
@@ -139,6 +147,17 @@ export function matTexture(size = 2048): THREE.CanvasTexture {
   ctx.font = `700 ${size * 0.018}px Arial, sans-serif`;
   ctx.fillText('WORLD WEBCAM BOXING', 0, size * 0.12);
   ctx.restore();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#e2d6ba';
+  ctx.font = `800 ${size * 0.032}px Arial, sans-serif`;
+  for (const angle of [Math.PI / 2, Math.PI * 1.5]) {
+    ctx.save();
+    ctx.translate(cx, cx);
+    ctx.rotate(angle);
+    ctx.fillText('F I G H T   N I G H T', 0, size * 0.34);
+    ctx.restore();
+  }
   // corner marks
   ctx.globalAlpha = 0.85;
   const corner = (x: number, y: number, col: string) => {
@@ -149,7 +168,7 @@ export function matTexture(size = 2048): THREE.CanvasTexture {
     ctx.lineTo(x, y + (y ? -1 : 1) * size * 0.14);
     ctx.fill();
   };
-  corner(0, 0, '#1b3fa6');
+  corner(0, 0, '#244c9c');
   corner(size, size, '#b3122a');
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;

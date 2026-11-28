@@ -25,6 +25,8 @@ import {
 } from 'three/tsl';
 import { solveElbow } from '../core/synthetic';
 import type { Hand, PunchType, Target, Vec3 } from '../core/types';
+import { RING_HALF } from './arena';
+import { stanceFoot } from './footwork';
 import { makeGlove, orientGlove } from './gloves';
 
 interface Assets {
@@ -42,14 +44,6 @@ export function loadBoxerAssets(base: string): Promise<Assets> {
       loader.loadAsync(`${base}models/boxer-anims.glb`),
     ]);
     const clips = new Map(anims.animations.map((c) => [c.name, c]));
-    // Get-up pieces cut from the kneeling clip: a hand-on-canvas kneel and the push up to standing.
-    const kneel = clips.get('Fixing_Kneeling');
-    if (kneel) {
-      const fps = 30;
-      const f = (u: number) => Math.round(u * kneel.duration * fps);
-      clips.set('Kneel_Hold', THREE.AnimationUtils.subclip(kneel, 'Kneel_Hold', f(0.15), f(0.3), fps));
-      clips.set('Kneel_Stand', THREE.AnimationUtils.subclip(kneel, 'Kneel_Stand', f(0.82), f(1), fps));
-    }
     return { character, clips };
   })();
   return assetsPromise;
@@ -158,6 +152,16 @@ const tmpM = new THREE.Matrix4();
 const UP = new THREE.Vector3(0, 1, 0);
 const FORWARD = new THREE.Vector3(0, 0, 1);
 
+interface Leg {
+  thigh: THREE.Bone;
+  calf: THREE.Bone;
+  foot: THREE.Bone;
+  rest: THREE.Vector3;
+  flat: THREE.Quaternion;
+  upper: number;
+  lower: number;
+}
+
 /** Rotate `bone` (in world space) so that its child at `childWorld` points at `targetWorld`. */
 function aimBone(
   bone: THREE.Object3D,
@@ -189,7 +193,21 @@ export class Boxer {
   /** Knockdown state: standing, on the canvas, or in the staged get-up. */
   private downState: 'up' | 'down' | 'rising' = 'up';
   private riseT = 0;
-  private riseStage = 0;
+  private collapseT = 0;
+  private staggerT = 0;
+  private staggerStrength = 0;
+  private staggerSide = 1;
+  private readonly motionOrigin = new THREE.Vector3();
+  private readonly motionDelta = new THREE.Vector3();
+  private stride = 0;
+  private gait = 0;
+  private readonly legs: Leg[] = [];
+  private readonly joint = new THREE.Vector3();
+  private readonly footTarget = new THREE.Vector3();
+  private readonly kneeTarget = new THREE.Vector3();
+  private readonly legForward = new THREE.Vector3();
+  private readonly flatFoot = new THREE.Quaternion();
+  private readonly legRotation = new THREE.Quaternion();
   private bruise = {} as Record<BruiseSite, FloatUniform>;
   private sweat = floatUniform();
   private bones: Record<string, THREE.Bone> = {};
@@ -258,7 +276,7 @@ export class Boxer {
     const idle = this.actions.get('Idle_Loop');
     idle?.play();
     this.current = idle ?? null;
-    for (const n of ['Death01', 'Hit_Chest', 'Hit_Head', 'Punch_Jab', 'Punch_Cross', 'Kneel_Stand']) {
+    for (const n of ['Death01', 'Hit_Chest', 'Hit_Head', 'Punch_Jab', 'Punch_Cross', 'Fixing_Kneeling']) {
       const a = this.actions.get(n);
       if (a) {
         a.setLoop(THREE.LoopOnce, 1);
@@ -268,8 +286,8 @@ export class Boxer {
     this.pose = GUARD_POSE();
     this.gloveL = makeGlove(opts.gloveColor, true);
     this.gloveR = makeGlove(opts.gloveColor, false);
-    this.gloveL.scale.multiplyScalar(1.4);
-    this.gloveR.scale.multiplyScalar(1.4);
+    this.gloveL.scale.multiplyScalar(opts.heightScale ?? 1);
+    this.gloveR.scale.multiplyScalar(opts.heightScale ?? 1);
     this.root.add(this.gloveL, this.gloveR);
     this.measure();
   }
@@ -344,6 +362,8 @@ export class Boxer {
     for (const u of Object.values(this.bruise)) u.value = 0;
     this.sweat.value = 0;
     this.downState = 'up';
+    this.collapseT = this.staggerT = this.gait = this.stride = 0;
+    this.motionOrigin.copy(this.root.position);
     this.procTarget = this.proceduralWeight = 1;
     this.current?.fadeOut(0.3);
     this.current = null;
@@ -396,6 +416,26 @@ export class Boxer {
     this.shoulderLocal.copy(ul).add(ur).multiplyScalar(0.5);
     this.root.worldToLocal(this.shoulderLocal);
     this.shoulderLocal.y -= 0.03;
+    for (const s of ['l', 'r']) {
+      const thigh = this.bones[`thigh_${s}`];
+      const calf = this.bones[`calf_${s}`];
+      const foot = this.bones[`foot_${s}`];
+      if (!thigh || !calf || !foot || !foot.parent) continue;
+      const ankle = foot.getWorldPosition(new THREE.Vector3());
+      const knee = calf.getWorldPosition(new THREE.Vector3());
+      this.legs.push({
+        thigh,
+        calf,
+        foot,
+        rest: this.root.worldToLocal(ankle.clone()),
+        flat: this.root
+          .getWorldQuaternion(new THREE.Quaternion())
+          .invert()
+          .multiply(foot.getWorldQuaternion(new THREE.Quaternion())),
+        upper: knee.distanceTo(thigh.getWorldPosition(new THREE.Vector3())),
+        lower: ankle.distanceTo(knee),
+      });
+    }
   }
 
   get armLength(): number {
@@ -429,19 +469,18 @@ export class Boxer {
     return (hand === 'left' ? this.gloveL : this.gloveR).getWorldPosition(out);
   }
 
-  play(name: string, fade = 0.25): void {
+  play(name: string, fade = 0.25, warp = true): void {
     const a = this.actions.get(name);
     if (!a || a === this.current) return;
     a.reset().play();
-    if (this.current) a.crossFadeFrom(this.current, fade, true);
+    if (this.current) a.crossFadeFrom(this.current, fade, warp);
     this.current = a;
   }
 
-  /** Drop to the canvas. The procedural boxing layer fades out so the fall clip plays untouched. */
   knockDown(): void {
+    if (this.downState === 'down') return;
     this.downState = 'down';
-    this.procTarget = 0;
-    this.play('Death01', 0.18);
+    this.collapseT = 0.19;
   }
 
   get isDown(): boolean {
@@ -461,27 +500,27 @@ export class Boxer {
       return;
     }
     this.downState = 'rising';
+    this.collapseT = 0;
+    this.procTarget = 0;
     this.riseT = 0;
-    this.riseStage = 0;
-    const hold = this.actions.get('Kneel_Hold');
-    if (hold) {
-      hold.setLoop(THREE.LoopPingPong, Infinity);
-      hold.timeScale = 0.6;
+    const kneel = this.actions.get('Fixing_Kneeling');
+    this.play(kneel ? 'Fixing_Kneeling' : 'Idle_Loop', 0.56, false);
+    if (kneel) {
+      kneel.time = kneel.getClip().duration * 0.8;
+      kneel.paused = true;
     }
-    this.play(hold ? 'Kneel_Hold' : 'Idle_Loop', 0.8);
   }
 
   private updateRise(dt: number): void {
     if (this.downState !== 'rising') return;
     this.riseT += dt;
-    if (this.riseStage === 0 && this.riseT > 0.95) {
-      this.riseStage = 1;
-      const stand = this.actions.get('Kneel_Stand');
-      if (stand) stand.timeScale = 1.15;
-      this.play(stand ? 'Kneel_Stand' : 'Idle_Loop', 0.3);
-    } else if (this.riseStage === 1 && this.riseT > 1.65) {
-      this.riseStage = 2;
-      this.play('Idle_Loop', 0.4);
+    const kneel = this.actions.get('Fixing_Kneeling');
+    if (kneel) {
+      const push = THREE.MathUtils.smoothstep(this.riseT, 0.82, 1.58);
+      kneel.time = kneel.getClip().duration * THREE.MathUtils.lerp(0.8, 0.998, push);
+    }
+    if (this.riseT > 1.65) {
+      this.play('Idle_Loop', 0.4, false);
       this.procTarget = 1;
       this.downState = 'up';
     }
@@ -516,6 +555,11 @@ export class Boxer {
       this.armDrop.kick(6 * k);
       this.torsoTwist.kick(side * 2 * k);
     }
+    if (!h.blocked && k > 0.54 && !this.isDown) {
+      this.staggerT = 0.64;
+      this.staggerSide = side;
+      this.staggerStrength = THREE.MathUtils.clamp(k, 0, 1);
+    }
     this.bodySpring.kick(-(h.target === 'body' ? 4.5 : 3.2) * k);
     this.shake.kick(k * 4);
     this.hurtGlow = Math.min(1, this.hurtGlow + k * 0.6);
@@ -528,6 +572,14 @@ export class Boxer {
 
   update(dt: number): void {
     this.breathe += dt;
+    if (this.collapseT > 0) {
+      this.collapseT = Math.max(0, this.collapseT - dt);
+      if (this.collapseT === 0) {
+        this.procTarget = 0;
+        this.play('Death01', 0.23);
+      }
+    }
+    this.staggerT = Math.max(0, this.staggerT - dt);
     this.updateRise(dt);
     this.proceduralWeight += (this.procTarget - this.proceduralWeight) * Math.min(1, dt * 6);
     this.mixer.update(dt);
@@ -557,24 +609,37 @@ export class Boxer {
     const P = this.pose;
     this.model.position.set(0, 0, 0);
     if (w > 0.001) {
-      // Stance: slight crouch/bounce, lean, duck, lunge, knockback.
-      const bounce = Math.sin(this.breathe * 5.2) * 0.012;
-      this.model.position.set(-P.lean * 0.55 * w, (bounce - P.duck * 0.55) * w, (P.lunge + body * 0.12) * w);
+      const collapse =
+        this.downState !== 'down' ? 0 : THREE.MathUtils.smoothstep(0.19 - this.collapseT, 0, 0.19);
+      const recoil =
+        this.staggerT > 0 ? Math.sin((Math.PI * this.staggerT) / 0.64) * this.staggerStrength : 0;
+      const drive = THREE.MathUtils.clamp(P.lunge * 4.5 + Math.abs(P.twist) * 0.35, -0.4, 0.8);
+      const bounce = Math.sin(this.breathe * 7.5) * 0.012;
+      const crouch = 0.055 + P.duck * 0.62 + collapse * 0.2 + recoil * 0.03;
+      const edge = Math.max(Math.abs(this.root.position.x), Math.abs(this.root.position.z));
+      const brace = THREE.MathUtils.smoothstep(edge, RING_HALF - 0.38, RING_HALF - 0.07);
+      const footwork = recoil * this.staggerSide;
+      this.model.position.set(
+        (-P.lean * 0.42 + footwork * 0.14) * w,
+        (bounce - crouch) * w,
+        (P.lunge * 0.8 + body * 0.09 - recoil * (0.095 + brace * 0.08)) * w,
+      );
       const spine2 = this.bone('spine_02');
       const spine3 = this.bone('spine_03');
       const pelvis = this.bone('pelvis');
-      spine2.rotateX((0.12 + P.duck * 1.3 - body * 0.4 + fold * 0.5) * w);
-      spine2.rotateZ((P.lean * 0.9 + shake * 0.03) * w);
-      spine3.rotateY((P.twist + twistT * 0.35) * w);
-      spine3.rotateX(fold * 0.25 * w);
-      pelvis.rotateY(P.twist * 0.4 * w);
+      spine2.rotateX((0.1 + P.duck * 1.7 - body * 0.42 + fold * 0.72 + collapse * 0.48 + drive * 0.07) * w);
+      spine2.rotateZ((P.lean * 0.9 + shake * 0.03 - footwork * 0.31) * w);
+      spine3.rotateY((P.twist * 0.72 + twistT * 0.42) * w);
+      spine3.rotateX((fold * 0.35 + drive * 0.09) * w);
+      pelvis.rotateY((P.twist * 0.56 - footwork * 0.16) * w);
+      pelvis.rotateZ(THREE.MathUtils.clamp(P.twist * 0.17 + footwork * 0.14, -0.18, 0.18) * w);
       const neck = this.bones['neck_01'];
       neck?.rotateY(yawH * 0.25 * w);
       neck?.rotateX(pitchH * 0.2 * w);
       const head = this.bone('Head');
       head.rotateY(yawH * 0.45 * w);
       head.rotateZ((hx * 0.5 + rollH * 0.4) * w);
-      head.rotateX((hy * 0.6 + pitchH * 0.45 - 0.08) * w);
+      head.rotateX((hy * 0.6 + pitchH * 0.54 + drive * 0.17 + P.duck * 0.38 - 0.06) * w);
       this.model.updateMatrixWorld(true);
       // Arm targets ride with the shoulders so the guard stays at the face when the body dips or leans.
       this.bone('upperarm_l').getWorldPosition(tmpA);
@@ -584,10 +649,50 @@ export class Boxer {
       this.shoulderShift.sub(this.shoulderLocal).multiplyScalar(w);
       this.solveArm('left', P.left, w);
       this.solveArm('right', P.right, w);
+      this.solveStance(dt, w, footwork);
     } else this.model.updateMatrixWorld(true);
+    this.motionOrigin.copy(this.root.position);
     this.placeGlove('left');
     this.placeGlove('right');
   }
+
+  private solveStance(dt: number, weight: number, stagger: number): void {
+    if (this.legs.length !== 2) return;
+    const yaw = this.root.rotation.y;
+    this.motionDelta.copy(this.root.position).sub(this.motionOrigin);
+    const lateral =
+      (this.motionDelta.x * Math.cos(yaw) - this.motionDelta.z * Math.sin(yaw)) / Math.max(dt, 0.005);
+    const stride = THREE.MathUtils.clamp(lateral * 1.8 + stagger * 1.5, -1, 1);
+    this.stride += (stride - this.stride) * (1 - Math.exp(-dt * 14));
+    this.gait = (this.gait + dt * Math.abs(this.stride) * 2.9) % 1;
+    this.root.getWorldQuaternion(this.legRotation);
+    this.legForward.copy(FORWARD).applyQuaternion(this.legRotation);
+    for (const [i, leg] of this.legs.entries()) {
+      const { thigh, calf, foot, rest, flat, upper, lower } = leg;
+      const lead = i === (this.stance === 'orthodox' ? 0 : 1);
+      const step = stanceFoot(lead, this.stride, this.gait, this.pose.twist);
+      this.footTarget.copy(rest);
+      this.footTarget.x += Math.sign(rest.x) * 0.045 + step.x;
+      this.footTarget.y += step.y;
+      this.footTarget.z += step.z;
+      this.root.localToWorld(this.footTarget);
+      const hip = thigh.getWorldPosition(this.joint);
+      const bend = solveElbow(hip, this.footTarget, upper, lower, this.legForward);
+      this.kneeTarget.set(bend.elbow.x, bend.elbow.y, bend.elbow.z);
+      this.footTarget.set(bend.wrist.x, bend.wrist.y, bend.wrist.z);
+      aimBone(thigh, calf.getWorldPosition(this.joint), this.kneeTarget, weight);
+      aimBone(calf, foot.getWorldPosition(this.joint), this.footTarget, weight);
+      this.flatFoot
+        .setFromAxisAngle(UP, step.pivot + (lead ? -0.08 : 0.22) * Math.sign(rest.x))
+        .premultiply(this.legRotation)
+        .multiply(flat);
+      this.flatFoot.premultiply(foot.parent!.getWorldQuaternion(this.flatFootParent).invert());
+      foot.quaternion.slerp(this.flatFoot, weight);
+      foot.updateMatrixWorld(true);
+    }
+  }
+
+  private readonly flatFootParent = new THREE.Quaternion();
 
   private solveArm(hand: Hand, arm: ArmPose, w: number): void {
     const s = hand === 'left' ? 'l' : 'r';

@@ -37,7 +37,7 @@ export class FirstPersonGloves {
     this.arms = { left: new THREE.Mesh(armGeo, armMat), right: new THREE.Mesh(armGeo, armMat) };
     for (const h of ['left', 'right'] as const) {
       this.gloves[h].castShadow = false;
-      this.gloves[h].scale.multiplyScalar(1.0);
+      this.gloves[h].scale.multiplyScalar(0.93);
       this.group.add(this.gloves[h], this.arms[h]);
     }
     camera.add(this.group);

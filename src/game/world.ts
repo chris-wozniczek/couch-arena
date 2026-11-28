@@ -9,7 +9,7 @@ import { Boxer, loadBoxerAssets } from '../render/boxer';
 import { Engine, TIERS, type QualityTier } from '../render/engine';
 import { FirstPersonGloves } from '../render/fpGloves';
 
-export type CameraMode = 'firstPerson' | 'side' | 'orbit' | 'replay' | 'corner';
+export type CameraMode = 'firstPerson' | 'side' | 'orbit' | 'replay' | 'corner' | 'overhead' | 'wide';
 
 export interface FrameInfo {
   /** Real time (performance.now). */
@@ -57,6 +57,8 @@ export class World {
   private tierCooldown = 0;
   private fixedTier = false;
   private camTarget = new THREE.Vector3();
+  private lastCameraMode: CameraMode | null = null;
+  private replayOverhead = false;
   paused = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -143,7 +145,7 @@ export class World {
     if (this.replay.length < 10) return Promise.resolve();
     return new Promise((resolve) => {
       this.replaying = { start: performance.now(), frames: [...this.replay], speed, done: resolve };
-      this.engine.setDof(true);
+      this.engine.setDof(this.engine.info.tier !== 'low');
     });
   }
 
@@ -209,6 +211,8 @@ export class World {
       r.done();
       return;
     }
+    this.replayOverhead = pt - t0 > span * 0.62;
+    this.engine.setDof(!this.replayOverhead && this.engine.info.tier !== 'low');
     let i = 0;
     while (i < frames.length - 2 && frames[i + 1]!.t < pt) i++;
     const a = frames[i]!;
@@ -217,7 +221,7 @@ export class World {
     this.opponent.applySnapshot(a.boxers[0]!, b.boxers[0]!, k);
     if (this.second.root.visible) this.second.applySnapshot(a.boxers[1]!, b.boxers[1]!, k);
     const fx = this.engine.fx;
-    fx.dofAmount.value = 0.9;
+    fx.dofAmount.value = this.replayOverhead ? 0 : 0.9;
     const head = this.opponent.headWorld();
     fx.focus.value = this.camera.position.distanceTo(head);
   }
@@ -232,7 +236,10 @@ export class World {
       (Math.random() - 0.5) * s,
       (Math.random() - 0.5) * s * 0.5,
     );
-    const mode = this.replaying ? 'replay' : this.cameraMode;
+    this.arena.setTier(this.engine.info.tier);
+    const mode = this.replaying ? (this.replayOverhead ? 'overhead' : 'replay') : this.cameraMode;
+    const cut = (mode === 'replay' || mode === 'overhead' || mode === 'wide') && this.lastCameraMode !== mode;
+    this.lastCameraMode = mode;
     const desired = new THREE.Vector3();
     const look = new THREE.Vector3();
     let fov: number;
@@ -254,6 +261,18 @@ export class World {
       fov = 45;
       cam.position.lerp(desired, Math.min(1, dt * 2)).add(shake);
       this.camTarget.lerp(look, Math.min(1, dt * 2));
+    } else if (mode === 'wide') {
+      desired.set(8.4, 4.6, 9.7);
+      look.set(0, 3.0, 0);
+      fov = 48;
+      cam.position.lerp(desired, cut ? 1 : Math.min(1, dt * 3));
+      this.camTarget.lerp(look, cut ? 1 : Math.min(1, dt * 4));
+    } else if (mode === 'overhead') {
+      desired.set(0.8, 5.85, 1.05);
+      look.set(0, 0, 0);
+      fov = 57;
+      cam.position.lerp(desired, cut ? 1 : Math.min(1, dt * 4));
+      this.camTarget.lerp(look, cut ? 1 : Math.min(1, dt * 6));
     } else if (mode === 'replay') {
       this.orbitT += dt * 0.35;
       const c = this.opponent.root.position;
@@ -264,8 +283,8 @@ export class World {
       );
       look.copy(this.opponent.headWorld()).add(new THREE.Vector3(0, -0.35, 0));
       fov = 38;
-      cam.position.lerp(desired, Math.min(1, dt * 4));
-      this.camTarget.lerp(look, Math.min(1, dt * 6));
+      cam.position.lerp(desired, cut ? 1 : Math.min(1, dt * 4));
+      this.camTarget.lerp(look, cut ? 1 : Math.min(1, dt * 6));
     } else {
       this.orbitT += dt * 0.08;
       desired.set(
@@ -279,7 +298,7 @@ export class World {
       this.camTarget.lerp(look, Math.min(1, dt * 2));
     }
     if (Math.abs(cam.fov - fov) > 0.05) {
-      cam.fov += (fov - cam.fov) * Math.min(1, dt * 4);
+      cam.fov += (fov - cam.fov) * (cut ? 1 : Math.min(1, dt * 4));
       cam.updateProjectionMatrix();
     }
     cam.lookAt(this.camTarget);

@@ -4,6 +4,7 @@
  * visible) and the hit resolves after the glove travel time. AI punches resolve against the player's
  * tracked defense with a small defender-favoring grace window.
  */
+import { Vector3 } from 'three/webgpu';
 import { OpponentAI } from '../../core/ai';
 import type { AiProfile } from '../../core/ai';
 import { Fighter, resolvePunch } from '../../core/combat';
@@ -58,6 +59,7 @@ export class SingleMode implements Mode {
   private ticket: string | null = null;
   private lastDefense: DefenseKind = 'none';
   private demoCam = 0;
+  private readonly demoOpponent = new Vector3(0, 1.64, 0.65);
 
   constructor(
     private ctx: GameContext,
@@ -263,7 +265,7 @@ export class SingleMode implements Mode {
     world.opponent.pose = pose;
     this.stepX += (this.ai.stepX * 0.6 - this.stepX) * Math.min(1, f.dt * 2);
     world.opponent.root.position.x = this.stepX;
-    world.opponent.lookAt(world.camera.position);
+    world.opponent.lookAt(this.demo ? this.demoOpponent : world.camera.position);
     // First-person gloves + head from tracking (with latency-hiding prediction).
     const feat = tracker.predicted(now, input.latencyMs);
     world.gloves.update(this.demo ? null : feat, f.realDt);
@@ -275,7 +277,7 @@ export class SingleMode implements Mode {
     world.headOffset.y += (ty - world.headOffset.y) * Math.min(1, f.realDt * (downed ? 3 : 14));
     if (this.demo) {
       this.demoCam += f.realDt;
-      const modes = ['corner', 'orbit', 'side'] as const;
+      const modes = ['corner', 'side', 'overhead', 'wide'] as const;
       world.cameraMode = modes[Math.floor(this.demoCam / 9) % modes.length]!;
     }
     world.arena.excitement.value +=

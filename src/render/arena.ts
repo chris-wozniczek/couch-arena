@@ -25,6 +25,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import type { QualityTier } from './engine';
 import { bannerTexture, matTexture, photoTexture } from './textures';
 
 export const RING_HALF = 3.05;
@@ -37,6 +38,9 @@ export class Arena {
   /** Crowd excitement 0..1 (animates bounce + flash rate). */
   excitement = uniform(0.3);
   private keyLights: THREE.SpotLight[] = [];
+  private readonly lightCones: THREE.Mesh[] = [];
+  private readonly crowdLayers: THREE.InstancedMesh[] = [];
+  private tier?: QualityTier;
 
   constructor(private scene: THREE.Scene) {
     scene.add(this.group);
@@ -66,16 +70,12 @@ export class Arena {
     // Mat with slight padding lift.
     const matTex = matTexture();
     // Woven cotton-duck canvas: photo-scanned weave normal/roughness under the printed branding.
-    const mat = new THREE.MeshPhysicalMaterial({
+    const mat = new THREE.MeshStandardMaterial({
       map: matTex,
-      color: 0xa9a49b,
+      color: 0xaab5cd,
       roughness: 1,
-      roughnessMap: photoTexture('denim_fabric_rough', false, 7),
       normalMap: photoTexture('denim_fabric_nor_gl', false, 7),
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      sheen: 0.35,
-      sheenRoughness: 0.85,
-      sheenColor: new THREE.Color(0x7a7670),
+      normalScale: new THREE.Vector2(0.48, 0.48),
     });
     const top = new THREE.Mesh(new RoundedBoxGeometry(S * 2 + 0.7, 0.12, S * 2 + 0.7, 4, 0.05), mat);
     top.position.y = RING_FLOOR - 0.06;
@@ -183,15 +183,58 @@ export class Arena {
     s.add(new THREE.HemisphereLight(0x7080a0, 0x100808, 0.18));
 
     // Light rig: truss square over the ring.
-    const trussMat = new THREE.MeshStandardMaterial({ color: 0x1a1c22, metalness: 0.9, roughness: 0.45 });
-    const beam = new THREE.BoxGeometry(7.4, 0.18, 0.18);
+    const trussMat = new THREE.MeshStandardMaterial({
+      color: 0x624337,
+      emissive: 0x50200c,
+      emissiveIntensity: 0.45,
+      metalness: 0.5,
+      roughness: 0.55,
+    });
+    const truss: THREE.BufferGeometry[] = [];
+    const bulbs: THREE.BufferGeometry[] = [];
+    const rail = (a: THREE.Vector3, b: THREE.Vector3, width: number) => {
+      const d = b.clone().sub(a);
+      const geo = new THREE.BoxGeometry(width, d.length(), width);
+      geo.applyQuaternion(
+        new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()),
+      );
+      geo.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+      return geo;
+    };
     for (let i = 0; i < 4; i++) {
-      const b = new THREE.Mesh(beam, trussMat);
       const a = (i * Math.PI) / 2;
-      b.position.set(Math.sin(a) * 3.6, 6.2, Math.cos(a) * 3.6);
-      b.rotation.y = a;
-      s.add(b);
+      const matrix = new THREE.Matrix4()
+        .makeRotationY(a)
+        .setPosition(Math.sin(a) * 3.55, 6.35, Math.cos(a) * 3.55);
+      for (const z of [-0.15, 0.15]) {
+        for (const y of [-0.21, 0.21]) {
+          truss.push(new THREE.BoxGeometry(7.3, 0.065, 0.065).translate(0, y, z).applyMatrix4(matrix));
+        }
+        for (let n = 0; n < 14; n++) {
+          const x = -3.55 + n * 0.51;
+          const y = n % 2 ? -0.2 : 0.2;
+          truss.push(
+            rail(new THREE.Vector3(x, y, z), new THREE.Vector3(x + 0.51, -y, z), 0.037).applyMatrix4(matrix),
+          );
+          if (z > 0 && n % 2 === 0) {
+            bulbs.push(
+              new THREE.BoxGeometry(0.24, 0.054, 0.059).translate(x + 0.255, -0.24, z).applyMatrix4(matrix),
+            );
+          }
+        }
+      }
     }
+    s.add(new THREE.Mesh(mergeGeometries(truss)!, trussMat));
+    s.add(
+      new THREE.Mesh(
+        mergeGeometries(bulbs)!,
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(0xffa859).multiplyScalar(2.8),
+        }),
+      ),
+    );
+    for (const g of [...truss, ...bulbs]) g.dispose();
+    this.buildVideoBoard();
 
     const coneMat = new THREE.MeshBasicNodeMaterial({
       transparent: true,
@@ -249,6 +292,7 @@ export class Arena {
       cone.position.copy(L.position).addScaledVector(dir, 0.5);
       cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir.normalize());
       cone.renderOrder = 10;
+      this.lightCones.push(cone);
       s.add(cone);
     }
 
@@ -264,40 +308,34 @@ export class Arena {
 
   private buildSeatingAndCrowd(): void {
     // Stepped seating banks on all four sides.
-    const seatMat = new THREE.MeshPhysicalMaterial({
-      color: 0x1a1218,
+    const seatMat = new THREE.MeshStandardMaterial({
+      color: 0x171015,
       roughness: 1,
-      roughnessMap: photoTexture('velour_velvet_rough', false, 4),
-      normalMap: photoTexture('velour_velvet_nor_gl', false, 4),
-      sheen: 0.8,
-      sheenRoughness: 0.5,
-      sheenColor: new THREE.Color(0x5a2a3a),
     });
     const rows = 14;
+    const seats: THREE.BufferGeometry[] = [];
     for (let side = 0; side < 4; side++) {
       const a = (side * Math.PI) / 2;
       for (let r = 0; r < rows; r++) {
         const d = 6.2 + r * 0.9;
-        const step = new THREE.Mesh(new THREE.BoxGeometry(2 * d + 2, 0.45 + r * 0.42, 0.9), seatMat);
-        step.position.set(Math.sin(a) * d, -PLATFORM_H + (0.45 + r * 0.42) / 2, Math.cos(a) * d);
-        step.rotation.y = a;
-        this.group.add(step);
+        const h = 0.45 + r * 0.42;
+        seats.push(
+          new THREE.BoxGeometry(2 * d + 2, h, 0.9)
+            .rotateY(a)
+            .translate(Math.sin(a) * d, -PLATFORM_H + h / 2, Math.cos(a) * d),
+        );
       }
     }
 
-    // Crowd: instanced people (torso + head), bouncing and hue-varied in TSL.
-    const torso = new THREE.CapsuleGeometry(0.19, 0.42, 4, 10);
-    torso.translate(0, 0.4, 0);
-    const head = new THREE.SphereGeometry(0.11, 12, 10);
-    head.translate(0, 0.86, 0);
-    const person = mergeGeometries([torso, head])!;
-    const count = 2600;
+    this.group.add(new THREE.Mesh(mergeGeometries(seats)!, seatMat));
+    for (const g of seats) g.dispose();
+
     const crowdMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85 });
     const h = hash(instanceIndex);
     const h2 = hash(instanceIndex.add(911));
     const bounce = sin(time.mul(float(6).add(h.mul(5))).add(h2.mul(40)))
       .max(0)
-      .mul(this.excitement.mul(0.16).add(0.015));
+      .mul(this.excitement.mul(0.07).add(0.008));
     crowdMat.positionNode = positionLocal.add(vec3(0, bounce, 0));
     // Muted clothing, skin-toned heads, and rows fading into the dark away from the ring light.
     const shirt = mix(
@@ -306,33 +344,77 @@ export class Arena {
       step(0.45, h2),
     );
     const skinTone = mix(vec3(0.32, 0.2, 0.14), vec3(0.62, 0.44, 0.34), hash(instanceIndex.add(37)));
-    const isHead = step(0.74, positionLocal.y);
-    const falloff = float(1).sub(positionWorld.y.add(PLATFORM_H).div(7).clamp(0, 0.8));
-    crowdMat.colorNode = mix(shirt, skinTone.mul(0.55), isHead).mul(falloff);
-    const crowd = new THREE.InstancedMesh(person, crowdMat, count);
+    const isHead = step(0.68, positionLocal.y).mul(step(positionLocal.y, 0.93));
+    const falloff = float(1).sub(positionWorld.y.add(PLATFORM_H).div(5.8).clamp(0, 0.9));
+    const tint = mix(shirt, skinTone.mul(0.55), isHead);
+    crowdMat.colorNode = tint.mul(falloff);
+    crowdMat.emissiveNode = tint
+      .mul(vec3(0.42, 0.11, 0.061))
+      .mul(falloff.mul(falloff))
+      .mul(
+        sin(positionWorld.x.mul(0.55).add(positionWorld.z.mul(0.66)))
+          .mul(0.3)
+          .add(0.7),
+      );
+    const distantCrowd = crowdMat.clone();
+    distantCrowd.positionNode = null;
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const rng = (() => {
       let s = 7;
       return () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
     })();
-    let n = 0;
-    while (n < count) {
-      const side = Math.floor(rng() * 4);
-      const r = Math.floor(rng() * rows);
-      const d = 6.2 + r * 0.9;
-      const along = (rng() * 2 - 1) * (d + 0.8);
-      const a = (side * Math.PI) / 2;
-      const y = -PLATFORM_H + 0.45 + r * 0.42;
-      const x = Math.sin(a) * d + Math.cos(a) * along;
-      const z = Math.cos(a) * d - Math.sin(a) * along;
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), a + Math.PI + (rng() - 0.5) * 0.6);
-      const sc = 0.9 + rng() * 0.25;
-      m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sc, sc, sc));
-      crowd.setMatrixAt(n++, m);
+    const up = new THREE.Vector3(0, 1, 0);
+    for (const [from, to, count, detail] of [
+      [0, 3, 190, 2],
+      [3, 8, 730, 1],
+      [8, rows, 1680, 0],
+    ] as const) {
+      const torso = new THREE.CapsuleGeometry(0.19, 0.34, detail ? 3 : 1, detail === 2 ? 10 : 6);
+      torso.scale(1, 1, 0.68);
+      torso.translate(0, 0.38, 0);
+      const head = new THREE.SphereGeometry(0.105, detail === 2 ? 10 : 6, detail === 2 ? 7 : 4);
+      head.scale(0.86, 1.24, 0.9);
+      head.translate(0, 0.79, 0.012);
+      const parts: THREE.BufferGeometry[] = [torso, head];
+      if (detail === 2) {
+        for (const side of [-1, 1]) {
+          parts.push(
+            new THREE.CapsuleGeometry(0.057, 0.3, 2, 6)
+              .rotateZ(side * 0.29)
+              .translate(side * 0.166, 0.37, 0.045),
+          );
+          parts.push(new THREE.SphereGeometry(0.026, 6, 4).translate(side * 0.082, 0.78, 0.016));
+        }
+        parts.push(new THREE.SphereGeometry(0.075, 8, 4).scale(1.22, 0.44, 1.28).translate(0, 0.911, 0.013));
+        parts.push(new THREE.SphereGeometry(0.024, 6, 4).scale(0.62, 1.15, 1).translate(0, 0.787, 0.103));
+      }
+      const crowd = new THREE.InstancedMesh(
+        mergeGeometries(parts)!,
+        detail === 2 ? crowdMat : distantCrowd,
+        count,
+      );
+      for (const part of parts) part.dispose();
+      let n = 0;
+      while (n < count) {
+        const side = Math.floor(rng() * 4);
+        const r = from + Math.floor(rng() * (to - from));
+        const d = 6.2 + r * 0.9;
+        const along = (rng() * 2 - 1) * (d - 0.25);
+        if (Math.abs(Math.abs(along) - d * 0.48) < 0.34 || Math.abs(along) < 0.46) continue;
+        const a = (side * Math.PI) / 2;
+        const y = -PLATFORM_H + 0.45 + r * 0.42;
+        const x = Math.sin(a) * d + Math.cos(a) * along;
+        const z = Math.cos(a) * d - Math.sin(a) * along;
+        q.setFromAxisAngle(up, a + Math.PI + (rng() - 0.5) * 0.75);
+        const sc = 0.84 + rng() * 0.28;
+        m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sc, sc * (0.85 + rng() * 0.24), sc));
+        crowd.setMatrixAt(n++, m);
+      }
+      crowd.computeBoundingSphere();
+      this.crowdLayers.push(crowd);
+      this.group.add(crowd);
     }
-    crowd.frustumCulled = false;
-    this.group.add(crowd);
 
     // Camera flashes: tiny emissive quads that pop randomly; bloom turns them into sparkles.
     const flashGeo = new THREE.SphereGeometry(0.03, 6, 4);
@@ -340,8 +422,8 @@ export class Arena {
     const slot = floor(time.mul(float(7)).add(hash(instanceIndex).mul(100)));
     const pop = step(float(0.985).sub(this.excitement.mul(0.03)), hash(slot.add(instanceIndex.mul(13))));
     flashMat.colorNode = vec3(pop.mul(40));
-    const flashes = new THREE.InstancedMesh(flashGeo, flashMat, 500);
-    for (let i = 0; i < 500; i++) {
+    const flashes = new THREE.InstancedMesh(flashGeo, flashMat, 180);
+    for (let i = 0; i < 180; i++) {
       const side = Math.floor(rng() * 4);
       const r = Math.floor(rng() * rows);
       const d = 6.2 + r * 0.9 - 0.2;
@@ -391,6 +473,38 @@ export class Arena {
       this.group.add(board);
     }
     ledMat.dispose();
+  }
+
+  private buildVideoBoard(): void {
+    const board = new THREE.Group();
+    board.position.set(0, 7.38, 0);
+    const housing = new THREE.Mesh(
+      new THREE.BoxGeometry(2.9, 1.18, 2.9),
+      new THREE.MeshStandardMaterial({ color: 0x22212a, roughness: 0.72, metalness: 0.35 }),
+    );
+    board.add(housing);
+    const display = bannerTexture('COUCH ARENA|FIGHT NIGHT', '#5c1427', '#ffe0a4', 512, 192);
+    const glass = new THREE.MeshBasicMaterial({ map: display, color: new THREE.Color(1.7, 1.7, 1.7) });
+    const screen = new THREE.PlaneGeometry(2.73, 0.94);
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      const face = new THREE.Mesh(screen, glass);
+      face.position.set(Math.sin(a) * 1.456, 0, Math.cos(a) * 1.456);
+      face.rotation.y = a;
+      board.add(face);
+    }
+    this.group.add(board);
+  }
+
+  setTier(tier: QualityTier): void {
+    if (tier === this.tier) return;
+    this.tier = tier;
+    const visible =
+      tier === 'low' ? [100, 500, 1020] : tier === 'medium' ? [142, 620, 1350] : [190, 730, 1680];
+    for (const [index, crowd] of this.crowdLayers.entries()) crowd.count = visible[index]!;
+    for (const [index, cone] of this.lightCones.entries()) {
+      cone.visible = tier === 'ultra' || tier === 'high' || (tier === 'medium' && index === 0);
+    }
   }
 
   update(dt: number, excitementTarget: number): void {

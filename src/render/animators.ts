@@ -327,12 +327,15 @@ export function snapshotPose(s: PoseSnapshot, rigReach: number, playerReach = 0.
       roll: trackedRoll(clamp(Math.hypot(w.x, w.y, w.z) / rigReach), Math.abs(w.x) - 0.18),
     };
   };
+  const left = arm(0, 'left');
+  const right = arm(3, 'right');
+  const extension = Math.max(left.wrist.z, right.wrist.z) / rigReach;
   return {
-    left: arm(0, 'left'),
-    right: arm(3, 'right'),
+    left,
+    right,
     lean: clamp(s.h[0] * 0.22, -0.25, 0.25),
     duck: d.duck ? 0.22 : clamp(s.h[1] * 0.2, 0, 0.28),
-    twist: 0,
+    twist: clamp((right.wrist.z - left.wrist.z) * 1.8, -0.44, 0.44) * smoothstep(0.48, 0.95, extension),
     lunge: 0,
   };
 }
