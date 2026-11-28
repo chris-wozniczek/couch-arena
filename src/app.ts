@@ -253,11 +253,16 @@ export class App {
       ),
     );
     inputSel.addEventListener('change', () => (this.inputKind = inputSel.value as InputKind));
+    const difficulty = { rookie: 'Easy', contender: 'Normal', champion: 'Hard', legend: 'Legend' };
     const diff = h(
       'select',
       { 'aria-label': 'Difficulty' },
-      ...Object.values(AI_PROFILES).map((p) =>
-        h('option', { value: p.id, selected: p.id === 'contender' }, p.name),
+      ...(Object.keys(AI_PROFILES) as (keyof typeof AI_PROFILES)[]).map((id) =>
+        h(
+          'option',
+          { value: id, selected: id === 'contender' },
+          `${difficulty[id]} · ${AI_PROFILES[id].name}`,
+        ),
       ),
     );
     const card = (t: string, d: string, fn: () => void, cls = '', badge?: string) =>

@@ -22,6 +22,9 @@ test('menu → single-player fight with synthetic keyboard input', async ({ page
   const errors = trackErrors(page);
   await page.goto('/?webgl&input=synthetic&quality=low&maxfps=4');
   await expect(page.getByTestId('menu-fight')).toBeVisible({ timeout: 90_000 });
+  const difficulty = page.getByRole('combobox', { name: 'Difficulty' });
+  await expect(difficulty).toHaveValue('contender');
+  await expect(difficulty.locator('option')).toHaveText([/^Easy/, /^Normal/, /^Hard/, /^Legend/]);
   await page.getByTestId('menu-fight').click();
   await expect(page.locator('.hud .time')).not.toHaveText('1:30', { timeout: 60_000 });
   const models = await page.evaluate(() =>
