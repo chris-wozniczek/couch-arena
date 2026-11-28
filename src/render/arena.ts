@@ -40,16 +40,19 @@ export class Arena {
   private keyLights: THREE.SpotLight[] = [];
   private readonly lightCones: THREE.Mesh[] = [];
   private readonly crowdLayers: THREE.InstancedMesh[] = [];
+  private readonly floorReflections = new THREE.Group();
   private tier?: QualityTier;
 
   constructor(private scene: THREE.Scene) {
     scene.add(this.group);
     scene.background = new THREE.Color(0x020306);
-    scene.fog = new THREE.FogExp2(0x05070c, 0.009);
+    scene.fog = new THREE.FogExp2(0x080913, 0.015);
     this.buildRing();
     this.buildLights();
     this.buildSeatingAndCrowd();
     this.buildFloorAndScreens();
+    this.buildPressRow();
+    this.group.add(this.floorReflections);
   }
 
   async loadEnvironment(renderer: THREE.WebGPURenderer, url: string): Promise<void> {
@@ -83,9 +86,13 @@ export class Arena {
     g.add(top);
 
     // Apron skirt with banners.
-    const apronMat = (text: string) =>
-      new THREE.MeshPhysicalMaterial({
-        map: bannerTexture(text, '#131a33', '#e8e2d0'),
+    const apronMat = (text: string, tint: number) => {
+      const map = bannerTexture(text, '#131a33', '#e8e2d0', 1536, 192);
+      return new THREE.MeshPhysicalMaterial({
+        map,
+        emissiveMap: map,
+        emissive: tint,
+        emissiveIntensity: 0.7,
         roughness: 0.75,
         normalMap: photoTexture('crepe_satin_nor_gl', false, 3),
         normalScale: new THREE.Vector2(0.4, 0.4),
@@ -93,6 +100,7 @@ export class Arena {
         sheenRoughness: 0.4,
         sheenColor: new THREE.Color(0x4a5580),
       });
+    };
     const sides = [
       'COUCH ARENA|WEBCAM BOXING',
       'ROUND ONE|FIGHT NIGHT',
@@ -100,12 +108,41 @@ export class Arena {
       'JAB|CROSS|HOOK|UPPERCUT',
     ];
     for (let i = 0; i < 4; i++) {
-      const skirt = new THREE.Mesh(new THREE.PlaneGeometry(S * 2 + 0.7, PLATFORM_H), apronMat(sides[i]!));
+      const hue = i % 2 === 0 ? 0xe87e52 : 0x659cff;
+      const skirt = new THREE.Mesh(
+        new THREE.PlaneGeometry(S * 2 + 0.7, PLATFORM_H),
+        apronMat(sides[i]!, hue),
+      );
       const a = (i * Math.PI) / 2;
       skirt.position.set(Math.sin(a) * (S + 0.351), -PLATFORM_H / 2 - 0.1, Math.cos(a) * (S + 0.351));
       skirt.rotation.y = a;
       skirt.receiveShadow = true;
       g.add(skirt);
+      const light = new THREE.Mesh(
+        new THREE.BoxGeometry(S * 2 + 0.62, 0.019, 0.025),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(hue).multiplyScalar(2.4) }),
+      );
+      light.position.set(Math.sin(a) * (S + 0.367), -PLATFORM_H + 0.035, Math.cos(a) * (S + 0.367));
+      light.rotation.y = a;
+      g.add(light);
+
+      const reflection = new THREE.MeshBasicNodeMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      reflection.colorNode = color(hue);
+      const st = uv();
+      const along = st.x.mul(2).sub(1).abs().oneMinus().mul(5).min(1);
+      const streak = hash(floor(st.x.mul(162)))
+        .mul(0.24)
+        .add(0.76);
+      reflection.opacityNode = st.y.pow(3.8).mul(along).mul(streak).mul(0.24);
+      const spill = new THREE.Mesh(new THREE.PlaneGeometry(S * 2 + 0.68, 1.65), reflection);
+      const distance = S + 0.36 + 1.65 / 2;
+      spill.position.set(Math.sin(a) * distance, -PLATFORM_H - 0.095, Math.cos(a) * distance);
+      spill.rotation.set(-Math.PI / 2, 0, a, 'YXZ');
+      this.floorReflections.add(spill);
     }
 
     // Corner posts + turnbuckle pads.
@@ -173,9 +210,48 @@ export class Arena {
     const stool2 = stool.clone();
     stool2.position.set(-S + 0.35, 0.25, -S + 0.35);
     g.add(stool2);
-    const table = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 0.8), wood);
-    table.position.set(0, -0.35, S + 1.6);
-    g.add(table);
+  }
+
+  private buildPressRow(): void {
+    const fabric = new THREE.MeshStandardMaterial({ color: 0x242735, roughness: 0.91 });
+    const equipment = new THREE.MeshStandardMaterial({ color: 0x141622, roughness: 0.55, metalness: 0.45 });
+    const people = new THREE.MeshStandardMaterial({ color: 0xbd8f72, roughness: 0.83 });
+    const screens = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x679bc7).multiplyScalar(1.6) });
+    const table = new THREE.Group();
+    const boxes = (material: THREE.Material, parts: [number, number, number, number, number, number][]) => {
+      const geometries = parts.map(([w, h, d, x, y, z]) => new THREE.BoxGeometry(w, h, d).translate(x, y, z));
+      table.add(new THREE.Mesh(mergeGeometries(geometries)!, material));
+      for (const geometry of geometries) geometry.dispose();
+    };
+    boxes(fabric, [
+      [2.28, 0.09, 0.67, 0, 0.76, 0],
+      [2.2, 0.59, 0.03, 0, 0.46, -0.32],
+      [0.05, 0.74, 0.57, -1.05, 0.37, 0],
+      [0.05, 0.74, 0.57, 1.05, 0.37, 0],
+      [0.39, 0.54, 0.23, -0.69, 0.95, 0.61],
+      [0.37, 0.49, 0.24, 0.65, 0.89, 0.62],
+    ]);
+    boxes(equipment, [
+      [0.44, 0.28, 0.045, -0.33, 0.93, -0.05],
+      [0.41, 0.035, 0.27, -0.33, 0.824, 0.06],
+      [0.22, 0.15, 0.23, 0.62, 1.091, 0.32],
+      [0.13, 0.13, 0.22, 0.62, 1.091, 0.13],
+      [0.045, 0.17, 0.045, 0.62, 0.92, 0.35],
+    ]);
+    boxes(screens, [[0.39, 0.23, 0.005, -0.33, 0.93, -0.023]]);
+    const heads = [
+      new THREE.SphereGeometry(0.098, 10, 7).scale(0.86, 1.22, 1).translate(-0.69, 1.28, 0.58),
+      new THREE.SphereGeometry(0.092, 10, 7).scale(0.89, 1.24, 1).translate(0.66, 1.2, 0.54),
+    ];
+    table.add(new THREE.Mesh(mergeGeometries(heads)!, people));
+    for (const head of heads) head.dispose();
+    for (const side of [0, 1, 2, 3]) {
+      const desk = table.clone();
+      const angle = side * Math.PI * 0.5;
+      desk.rotation.y = angle;
+      desk.position.set(Math.sin(angle) * 4.7, -PLATFORM_H - 0.1, Math.cos(angle) * 4.7);
+      this.group.add(desk);
+    }
   }
 
   private buildLights(): void {
@@ -247,7 +323,7 @@ export class Arena {
     const edge = normalWorld.dot(viewDir).abs().pow(2.2);
     const along = uv().y;
     coneMat.colorNode = color(0xfff1d8);
-    coneMat.opacityNode = edge.mul(along.pow(1.4)).mul(0.022);
+    coneMat.opacityNode = edge.mul(along.pow(1.4)).mul(0.034);
 
     const fixtureGeo = new THREE.CylinderGeometry(0.16, 0.22, 0.34, 24);
     const fixtureMat = new THREE.MeshStandardMaterial({ color: 0x0c0c10, metalness: 0.8, roughness: 0.4 });
@@ -286,7 +362,7 @@ export class Arena {
       const dir = L.target.position.clone().sub(L.position);
       const len = dir.length();
       const cone = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, Math.tan(0.5) * len * 0.9, len, 48, 1, true),
+        new THREE.CylinderGeometry(0.14, Math.tan(0.5) * len * 0.9, len, 32, 1, true),
         coneMat,
       );
       cone.position.copy(L.position).addScaledVector(dir, 0.5);
@@ -358,6 +434,17 @@ export class Arena {
       );
     const distantCrowd = crowdMat.clone();
     distantCrowd.positionNode = null;
+    const cards = distantCrowd.clone();
+    cards.side = THREE.DoubleSide;
+    const audience = new THREE.Shape();
+    audience.moveTo(-0.23, 0.05);
+    audience.lineTo(-0.21, 0.51);
+    audience.quadraticCurveTo(-0.2, 0.65, -0.08, 0.65);
+    audience.quadraticCurveTo(-0.18, 0.95, 0.008, 0.93);
+    audience.quadraticCurveTo(0.17, 0.93, 0.08, 0.65);
+    audience.quadraticCurveTo(0.23, 0.63, 0.24, 0.48);
+    audience.lineTo(0.22, 0.05);
+    audience.closePath();
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const rng = (() => {
@@ -376,7 +463,17 @@ export class Arena {
       const head = new THREE.SphereGeometry(0.105, detail === 2 ? 10 : 6, detail === 2 ? 7 : 4);
       head.scale(0.86, 1.24, 0.9);
       head.translate(0, 0.79, 0.012);
-      const parts: THREE.BufferGeometry[] = [torso, head];
+      const parts: THREE.BufferGeometry[] =
+        detail === 0
+          ? [
+              new THREE.ShapeGeometry(audience, 3).rotateY(-0.38),
+              new THREE.ShapeGeometry(audience, 3).rotateY(0.38),
+            ]
+          : [torso, head];
+      if (detail === 0) {
+        torso.dispose();
+        head.dispose();
+      }
       if (detail === 2) {
         for (const side of [-1, 1]) {
           parts.push(
@@ -391,7 +488,7 @@ export class Arena {
       }
       const crowd = new THREE.InstancedMesh(
         mergeGeometries(parts)!,
-        detail === 2 ? crowdMat : distantCrowd,
+        detail === 2 ? crowdMat : detail === 1 ? distantCrowd : cards,
         count,
       );
       for (const part of parts) part.dispose();
@@ -499,6 +596,7 @@ export class Arena {
   setTier(tier: QualityTier): void {
     if (tier === this.tier) return;
     this.tier = tier;
+    this.floorReflections.visible = tier !== 'low';
     const visible =
       tier === 'low' ? [100, 500, 1020] : tier === 'medium' ? [142, 620, 1350] : [190, 730, 1680];
     for (const [index, crowd] of this.crowdLayers.entries()) crowd.count = visible[index]!;
