@@ -20,7 +20,6 @@ import {
   sample,
   packNormalToRGB,
   unpackRGBToNormal,
-  builtinAOContext,
   renderOutput,
   mix,
   dot,
@@ -37,6 +36,10 @@ import { smaa } from 'three/addons/tsl/display/SMAANode.js';
 export type QualityTier = 'ultra' | 'high' | 'medium' | 'low';
 export const TIERS: readonly QualityTier[] = ['ultra', 'high', 'medium', 'low'];
 export const AUTO_TIER: QualityTier = 'medium';
+
+export function hasArenaPost(tier: QualityTier): boolean {
+  return tier === 'medium' || tier === 'high';
+}
 
 export function renderPixelRatio(tier: QualityTier, dpr: number, width: number, height: number): number {
   const nativeCap = { ultra: 2, high: 1.5, medium: 1, low: 0.5 }[tier];
@@ -70,6 +73,8 @@ export class Engine {
   private blurOn = false;
   private nodes: { normal: THREE.Node; blurOut: THREE.Node; dofOut: THREE.Node } | null = null;
   private aoPass: ReturnType<typeof ao> | null = null;
+  private bloomPass: ReturnType<typeof bloom> | null = null;
+  private disposeGraph: (() => void) | undefined;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -98,41 +103,55 @@ export class Engine {
 
   setTier(tier: QualityTier): void {
     if (tier === this.info.tier) return;
+    const rebuild = this.nodes && hasArenaPost(tier) !== hasArenaPost(this.info.tier);
     this.info.tier = tier;
+    if (rebuild) this.buildPipeline();
     this.applyTier();
   }
 
   private applyTier(): void {
     const { tier } = this.info;
-    if (this.aoPass) this.aoPass.resolutionScale = tier === 'low' ? 0.25 : tier === 'medium' ? 0.5 : 1;
+    if (this.aoPass) this.aoPass.resolutionScale = tier === 'medium' ? 0.35 : 0.55;
+    this.bloomPass?.setResolutionScale(tier === 'medium' ? 0.3 : 0.5);
     this.resize();
   }
 
   private buildPipeline(): void {
     const { scene, camera, fx } = this;
+    this.disposeGraph?.();
     const pipeline = new THREE.RenderPipeline(this.renderer);
     pipeline.outputColorTransform = false;
 
     const scenePass = pass(scene, camera);
-    scenePass.setMRT(mrt({ output, normal: packNormalToRGB(normalView), velocity }));
-    const normalTex = scenePass.getTexture('normal');
-    normalTex.type = THREE.UnsignedByteType;
-    const depth = scenePass.getTextureNode('depth');
-    const normal = sample((uv) => unpackRGBToNormal(scenePass.getTextureNode('normal').sample(uv)));
-    const aoPass = ao(depth, normal, camera);
-    aoPass.resolutionScale = 1;
-    aoPass.radius.value = 0.35;
-    aoPass.distanceExponent.value = 1.2;
-    aoPass.scale.value = 1.1;
+    const enhanced = hasArenaPost(this.info.tier);
+    scenePass.setMRT(
+      mrt(enhanced ? { output, normal: packNormalToRGB(normalView), velocity } : { output, velocity }),
+    );
+    let aoPass: ReturnType<typeof ao> | null = null;
+    if (enhanced) {
+      scenePass.getTexture('normal').type = THREE.UnsignedByteType;
+      const depth = scenePass.getTextureNode('depth');
+      const normal = sample((uv) => unpackRGBToNormal(scenePass.getTextureNode('normal').sample(uv)));
+      aoPass = ao(depth, normal, camera);
+      aoPass.radius.value = 0.32;
+      aoPass.distanceExponent.value = 1.2;
+      aoPass.scale.value = 1.1;
+    }
     this.aoPass = aoPass;
-    scenePass.contextNode = builtinAOContext(aoPass.getTextureNode().sample(screenUV).r);
 
     const color = scenePass.getTextureNode('output');
     const vel = scenePass.getTextureNode('velocity').mul(fx.blur);
     const blurred = motionBlur(color, vel, float(12));
-    const glow = bloom(color, 0.12, 0.12, 2.2);
-    const lit = color.add(glow);
-    const litBlurred = blurred.add(bloom(blurred, 0.12, 0.12, 2.2));
+    const glow = enhanced ? bloom(color, 0.19, 0.22, 1.5) : null;
+    this.bloomPass = glow;
+    const composite = (base: THREE.Node) =>
+      aoPass && glow
+        ? vec4(base as THREE.Node<'vec4'>)
+            .mul(mix(1, aoPass.getTextureNode().sample(screenUV).r, 0.64))
+            .add(glow)
+        : base;
+    const lit = composite(color);
+    const litBlurred = composite(blurred);
 
     const dofNode = dof(litBlurred, scenePass.getViewZNode(), fx.focus, float(0.9), fx.dofAmount);
 
@@ -155,8 +174,19 @@ export class Engine {
 
     const toOutput = (n: THREE.Node) => smaa(renderOutput(grade(n)));
     this.nodes = { normal: toOutput(lit), blurOut: toOutput(litBlurred), dofOut: toOutput(dofNode) };
-    pipeline.outputNode = this.nodes.normal;
     this.pipeline = pipeline;
+    this.applyOutput();
+    const nodes = this.nodes;
+    this.disposeGraph = () => {
+      pipeline.dispose();
+      nodes.normal.dispose();
+      nodes.blurOut.dispose();
+      nodes.dofOut.dispose();
+      dofNode.dispose();
+      glow?.dispose();
+      aoPass?.dispose();
+      scenePass.dispose();
+    };
   }
 
   /** Depth of field is only enabled during KO replays (switches the graph, no cost otherwise). */

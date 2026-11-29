@@ -91,10 +91,9 @@ export class World {
     this.arena = new Arena(this.scene);
     this.scene.add(this.camera);
     onProgress(0.35, 'Loading fighters');
-    const [assets] = await Promise.all([
-      loadBoxerAssets(base, this.engine.info.tier),
-      this.arena.loadEnvironment(this.engine.renderer, `${base}env/arena.hdr`),
-    ]);
+    const loadingFighters = loadBoxerAssets(base, this.engine.info.tier);
+    this.arena.loadEnvironment(this.engine.renderer);
+    const assets = await loadingFighters;
     onProgress(0.75, 'Rigging');
     this.opponent = new Boxer(assets, { fighter: 0, gloveColor: 0xb3122a, trunkTint: 0xa91e37 });
     this.opponent.root.position.set(0, 0, -0.5);

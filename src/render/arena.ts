@@ -24,7 +24,6 @@ import {
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import type { QualityTier } from './engine';
 import { bannerTexture, matTexture, photoTexture } from './textures';
 
@@ -55,16 +54,34 @@ export class Arena {
     this.group.add(this.floorReflections);
   }
 
-  async loadEnvironment(renderer: THREE.WebGPURenderer, url: string): Promise<void> {
-    const hdr = await new HDRLoader().loadAsync(url);
-    hdr.mapping = THREE.EquirectangularReflectionMapping;
+  loadEnvironment(renderer: THREE.WebGPURenderer): void {
+    const studio = new THREE.Scene();
+    studio.background = new THREE.Color(0x161623);
+    const panel = new THREE.PlaneGeometry(1, 1);
+    const materials: THREE.Material[] = [];
+    for (const [x, y, z, width, height, tint, power] of [
+      [0, 4.8, 0.4, 5, 1.25, 0xffe4bd, 4],
+      [-3.2, 2.5, -2.8, 2, 3.3, 0x819dff, 2.4],
+      [3.2, 2.5, -2.8, 2, 3.3, 0xff916e, 2.1],
+      [0, 1.7, 4, 3.4, 1.7, 0xc8d7f8, 0.85],
+    ] as const) {
+      const material = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(tint).multiplyScalar(power),
+        side: THREE.DoubleSide,
+      });
+      materials.push(material);
+      const mesh = new THREE.Mesh(panel, material);
+      mesh.position.set(x, y, z);
+      mesh.scale.set(width, height, 1);
+      mesh.lookAt(0, 0.4, 0);
+      studio.add(mesh);
+    }
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const env = pmrem.fromEquirectangular(hdr).texture;
-    this.scene.environment = env;
-    this.scene.environmentIntensity = 0.105;
-    this.scene.environmentRotation.set(0, 1.2, 0);
-    hdr.dispose();
+    this.scene.environment = pmrem.fromScene(studio, 0.035, 0.1, 20, { size: 128 }).texture;
+    this.scene.environmentIntensity = 0.27;
     pmrem.dispose();
+    panel.dispose();
+    for (const material of materials) material.dispose();
   }
 
   private buildRing(): void {
@@ -337,7 +354,7 @@ export class Arena {
       [-2.2, 6.0, -2.2, true],
     ];
     for (const [x, y, z, shadow] of spots) {
-      const L = new THREE.SpotLight(0xffe9cc, shadow ? 165 : 52, 16, 0.5, 0.65, 1.6);
+      const L = new THREE.SpotLight(0xffe9cc, shadow ? 197 : 49, 16, 0.5, 0.65, 1.6);
       L.position.set(x, y, z);
       L.target.position.set(x * 0.25, 0, z * 0.25);
       if (shadow) {
@@ -373,10 +390,10 @@ export class Arena {
     }
 
     // Cool rim lights from the stands to separate fighters from the background.
-    const rimA = new THREE.SpotLight(0x839eff, 92, 20, 0.6, 0.9, 1.5);
+    const rimA = new THREE.SpotLight(0x839eff, 125, 20, 0.6, 0.9, 1.5);
     rimA.position.set(-7, 4, -6);
     rimA.target.position.set(0, 1.4, 0);
-    const rimB = new THREE.SpotLight(0xff967b, 76, 20, 0.6, 0.9, 1.5);
+    const rimB = new THREE.SpotLight(0xff967b, 104, 20, 0.6, 0.9, 1.5);
     rimB.position.set(7, 4, -6);
     rimB.target.position.set(0, 1.4, 0);
     s.add(rimA, rimA.target, rimB, rimB.target);
@@ -412,7 +429,10 @@ export class Arena {
     const bounce = sin(time.mul(float(6).add(h.mul(5))).add(h2.mul(40)))
       .max(0)
       .mul(this.excitement.mul(0.07).add(0.008));
-    crowdMat.positionNode = positionLocal.add(vec3(0, bounce, 0));
+    const sway = sin(time.mul(2.3).add(h.mul(31)))
+      .mul(positionLocal.y)
+      .mul(0.038);
+    crowdMat.positionNode = positionLocal.add(vec3(sway, bounce, 0));
     // Muted clothing, skin-toned heads, and rows fading into the dark away from the ring light.
     const shirt = mix(
       vec3(0.03, 0.035, 0.05),
@@ -479,7 +499,13 @@ export class Arena {
           parts.push(
             new THREE.CapsuleGeometry(0.057, 0.3, 2, 6)
               .rotateZ(side * 0.29)
-              .translate(side * 0.166, 0.37, 0.045),
+              .translate(side * 0.173, 0.42, 0.045),
+          );
+          parts.push(
+            new THREE.CapsuleGeometry(0.048, 0.15, 1, 6).rotateX(1.05).translate(side * 0.218, 0.32, 0.105),
+            new THREE.CapsuleGeometry(0.081, 0.23, 1, 6)
+              .rotateX(Math.PI / 2)
+              .translate(side * 0.091, 0.19, 0.135),
           );
           parts.push(new THREE.SphereGeometry(0.026, 6, 4).translate(side * 0.082, 0.78, 0.016));
         }

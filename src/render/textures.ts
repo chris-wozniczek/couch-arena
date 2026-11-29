@@ -170,6 +170,22 @@ export function matTexture(size = 1024): THREE.CanvasTexture {
   };
   corner(0, 0, '#244c9c');
   corner(size, size, '#b3122a');
+  ctx.globalAlpha = 1;
+  for (let i = 0; i < 420; i++) {
+    const x = hash(i, 5, 39);
+    const y = hash(i, 11, 39);
+    if (Math.hypot(x - 0.5, y - 0.5) > 0.47) continue;
+    ctx.save();
+    ctx.translate(x * size, y * size);
+    ctx.rotate(hash(i, 3, 39) * Math.PI);
+    ctx.scale(size * (0.008 + hash(i, 7, 39) * 0.031), size * 0.0025);
+    const wear = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    wear.addColorStop(0, i % 3 ? '#10182736' : '#d0ccbe4a');
+    wear.addColorStop(1, '#10182700');
+    ctx.fillStyle = wear;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 16;
