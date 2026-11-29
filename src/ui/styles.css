@@ -546,6 +546,9 @@ select option {
 .broadcast-hud.with-tape .top {
   visibility: hidden;
 }
+.layer:has(.broadcast-hud.with-tape) ~ .pip {
+  visibility: hidden;
+}
 .broadcast-hud .bar,
 .broadcast-hud .clock,
 .fight-tape {
