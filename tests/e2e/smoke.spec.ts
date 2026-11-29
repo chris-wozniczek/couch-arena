@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 /** Minimal view of the debug handle `main.ts` exposes on `window`. */
 interface ArenaWindow {
   couchArena: {
+    world: { paused: boolean };
     mode?: {
       player?: { stats: { thrown: number; blocked: number } };
       cpu?: { stats: { thrown: number } };
@@ -25,7 +26,16 @@ test('menu → single-player fight with synthetic keyboard input', async ({ page
   const difficulty = page.getByRole('combobox', { name: 'Difficulty' });
   await expect(difficulty).toHaveValue('contender');
   await expect(difficulty.locator('option')).toHaveText([/^Easy/, /^Normal/, /^Hard/, /^Legend/]);
+  const pauseWorld = (paused: boolean) =>
+    page.evaluate((value) => {
+      (window as unknown as ArenaWindow).couchArena.world.paused = value;
+    }, paused);
+  await pauseWorld(true);
   await page.getByTestId('menu-fight').click();
+  const tape = page.getByRole('region', { name: 'Tale of the tape' });
+  await expect(tape).toContainText('Iron Ivan');
+  await pauseWorld(false);
+  await expect(tape).toBeHidden({ timeout: 60_000 });
   await expect(page.locator('.hud .time')).not.toHaveText('1:30', { timeout: 60_000 });
   const models = await page.evaluate(() =>
     performance.getEntriesByType('resource').map(({ name }) => new URL(name).pathname),

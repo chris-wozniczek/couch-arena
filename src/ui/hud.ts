@@ -19,9 +19,14 @@ export class FightHud {
   private callout: HTMLDivElement;
   private feed: HTMLDivElement;
   private defense: HTMLDivElement;
+  private tape?: HTMLElement;
   private comboTimers: [number, number] = [0, 0];
 
-  constructor(root: HTMLElement, names: [string, string], opts: { showSecondCombo?: boolean } = {}) {
+  constructor(
+    root: HTMLElement,
+    names: [string, string],
+    opts: { showSecondCombo?: boolean; broadcast?: boolean } = {},
+  ) {
     const mk = (i: 0 | 1): [HTMLDivElement, Side] => {
       const fill = h('div', { class: 'fill', style: 'width:100%' });
       const ghost = h('div', { class: 'ghost', style: 'width:100%' });
@@ -38,6 +43,7 @@ export class FightHud {
       const bar = h(
         'div',
         { class: `bar ${i === 1 ? 'right' : ''} ${i === 0 ? 'blue' : ''}` },
+        opts.broadcast ? h('span', { class: 'corner-label' }, i === 0 ? 'Blue corner' : 'Red corner') : null,
         name,
         h('div', { class: 'meter' }, ghost, fill),
         h('div', { class: 'meter stam' }, stamFill),
@@ -55,7 +61,7 @@ export class FightHud {
     this.defense = h('div', { class: 'defense' });
     this.el = h(
       'div',
-      { class: 'hud' },
+      { class: opts.broadcast ? 'hud broadcast-hud' : 'hud' },
       h('div', { class: 'top' }, b0, h('div', { class: 'clock' }, this.round, this.time), b1),
       this.callout,
       s0.combo,
@@ -64,6 +70,30 @@ export class FightHud {
       this.defense,
     );
     root.append(this.el);
+  }
+
+  showTape(names: [string, string], format: string, opponent: string): void {
+    this.tape = h(
+      'section',
+      { class: 'fight-tape', 'aria-label': 'Tale of the tape' },
+      h('h2', {}, 'Tale of the tape'),
+      h(
+        'div',
+        { class: 'tape-corners' },
+        h('div', {}, h('span', {}, 'Blue corner'), h('strong', {}, names[0]), h('small', {}, 'Challenger')),
+        h('span', { class: 'tape-vs' }, 'vs'),
+        h('div', {}, h('span', {}, 'Red corner'), h('strong', {}, names[1]), h('small', {}, opponent)),
+      ),
+      h('p', {}, format),
+    );
+    this.el.append(this.tape);
+    this.el.classList.add('with-tape');
+  }
+
+  hideTape(): void {
+    this.tape?.remove();
+    this.tape = undefined;
+    this.el.classList.remove('with-tape');
   }
 
   setNames(names: [string, string]): void {

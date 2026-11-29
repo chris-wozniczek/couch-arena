@@ -148,12 +148,12 @@ export class App {
 
   async boot(): Promise<void> {
     const bar = h('div');
-    const label = h('div', { class: 'muted small' }, 'Loading arena…');
+    const label = h('div', { class: 'veil-status', role: 'status' }, 'Loading arena…');
     this.show({
       el: h(
         'div',
-        { class: 'screen' },
-        h('h1', { class: 'logo' }, 'COUCH', h('br'), h('span', {}, 'ARENA')),
+        { class: 'screen arena-veil' },
+        h('h1', { class: 'arena-wordmark' }, 'Couch Arena'),
         h('div', { class: 'loader' }, bar),
         label,
       ),
@@ -269,35 +269,35 @@ export class App {
         ),
       ),
     );
-    const card = (t: string, d: string, fn: () => void, cls = '', badge?: string) =>
+    const card = (t: string, d: string, fn: () => void) =>
       h(
         'button',
-        { class: `card ${cls}`, onclick: fn, 'data-testid': `menu-${t.toLowerCase().replace(/\s+/g, '-')}` },
-        badge ? h('div', { class: 'badge' }, badge) : null,
-        h('div', { class: 't' }, t),
-        h('div', { class: 'd' }, d),
+        {
+          class: t === 'Fight' ? 'fight-launch' : 'arena-pill',
+          onclick: fn,
+          title: d,
+          'data-testid': `menu-${t.toLowerCase().replace(/\s+/g, '-')}`,
+        },
+        t,
       );
     this.show({
       el: h(
         'div',
-        { class: 'screen' },
-        h('h1', { class: 'logo' }, 'COUCH ', h('span', {}, 'ARENA')),
-        h('div', { class: 'tagline' }, 'Webcam boxing · no controllers'),
+        { class: 'screen arena-menu' },
+        h('h1', { class: 'arena-wordmark' }, 'Couch Arena'),
+        h('p', { class: 'arena-deck' }, 'Step into the ring. Your webcam is all you need.'),
+        card(
+          'Fight',
+          'Three rounds against an AI boxer',
+          () => void this.single(AI_PROFILES[diff.value as keyof typeof AI_PROFILES], 'arcade'),
+        ),
         h(
           'div',
-          { class: 'menu' },
-          card(
-            'Fight',
-            'Three rounds vs an AI boxer. Jab, cross, hook, uppercut — slip, duck and guard for real.',
-            () => void this.single(AI_PROFILES[diff.value as keyof typeof AI_PROFILES], 'arcade'),
-            'primary',
-          ),
+          { class: 'arena-modes', role: 'group', 'aria-label': 'Other modes' },
           card(
             'Daily',
             `${daily.opponent.name}: ${daily.description}`,
             () => void this.single(daily.opponent, 'daily'),
-            '',
-            'Today',
           ),
           card(
             '2 Players',
@@ -326,17 +326,14 @@ export class App {
         ),
         h(
           'div',
-          { class: 'row small' },
-          h('span', { class: 'muted' }, 'Name'),
-          nick,
-          h('span', { class: 'muted' }, 'Opponent'),
-          diff,
-          h('span', { class: 'muted' }, 'Input'),
-          inputSel,
+          { class: 'arena-controls' },
+          h('label', {}, 'Name', nick),
+          h('label', {}, 'Opponent', diff),
+          h('label', {}, 'Input', inputSel),
         ),
         h(
           'div',
-          { class: 'muted small' },
+          { class: 'arena-keys' },
           'Keyboard: A jab · S cross · Q/W hooks · Z/X uppercuts · ←/→ slip · ↓ duck · R record · D debug · Esc menu',
         ),
       ),

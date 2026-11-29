@@ -88,7 +88,16 @@ export class SingleMode implements Mode {
     world.cameraMode = this.demo ? 'corner' : 'firstPerson';
     world.gloves.visible = !this.demo;
     world.opponent.reset();
-    this.hud = new FightHud(this.ctx.hudRoot, [this.opts.playerName, this.opts.profile.name]);
+    const names: [string, string] = [this.opts.playerName, this.opts.profile.name];
+    this.hud = new FightHud(this.ctx.hudRoot, names, { broadcast: true });
+    if (!this.demo) {
+      const { rounds, roundMs } = this.match.cfg;
+      this.hud.showTape(
+        names,
+        `${rounds} rounds · ${roundMs / 1000} seconds each`,
+        this.opts.kind === 'daily' ? 'Daily opponent' : 'Arcade opponent',
+      );
+    }
     this.ai.reset(performance.now());
     this.unsub = input.onUpdate((i, u) => {
       if (i !== 0) return;
@@ -105,7 +114,7 @@ export class SingleMode implements Mode {
     });
     if (this.opts.ticket) void this.opts.ticket.then((t) => (this.ticket = t));
     this.ctx.sound.crowd(0.35);
-    this.hud.call(this.demo ? 'DEMO' : this.opts.profile.name.toUpperCase());
+    if (this.demo) this.hud.call('DEMO');
     if (!this.demo) this.ctx.sound.announce(`Tonight's opponent: ${this.opts.profile.name}!`, true);
   }
 
@@ -174,6 +183,7 @@ export class SingleMode implements Mode {
       if (e.type === 'bell') sound.bell(e.kind === 'start' ? 1 : 3);
       else if (e.type === 'phase') {
         if (e.phase === 'countdown') {
+          this.hud.hideTape();
           this.hud.call(`ROUND ${e.round}`);
           sound.announce(e.round === this.match.cfg.rounds ? 'Final round!' : `Round ${e.round}!`);
         } else if (e.phase === 'fight' && this.match.downFighter === null && this.match.count === 0) {
