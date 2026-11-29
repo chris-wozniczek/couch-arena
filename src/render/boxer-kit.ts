@@ -1,16 +1,24 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-const boot = new THREE.MeshStandardMaterial({ color: 0x1c1c23, roughness: 0.52 });
+const boot = new THREE.MeshPhysicalMaterial({
+  color: 0x1c1c23,
+  roughness: 0.49,
+  clearcoat: 0.3,
+  clearcoatRoughness: 0.34,
+  sheen: 0.24,
+  sheenRoughness: 0.65,
+  sheenColor: new THREE.Color(0x656577),
+});
 const rubber = new THREE.MeshStandardMaterial({ color: 0x0c0b0e, roughness: 0.88 });
 const textile = new THREE.MeshStandardMaterial({ color: 0xded8cb, roughness: 0.93 });
 const satin = new THREE.MeshPhysicalMaterial({
   vertexColors: true,
-  roughness: 0.48,
+  roughness: 0.43,
   sheen: 0.72,
   sheenColor: new THREE.Color(0xc0a3a0),
   sheenRoughness: 0.42,
-  clearcoat: 0.24,
+  clearcoat: 0.32,
   clearcoatRoughness: 0.42,
   side: THREE.DoubleSide,
 });

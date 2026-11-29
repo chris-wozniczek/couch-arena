@@ -57,11 +57,11 @@ export class MetaHumanRig {
         for (const [name, index] of Object.entries(morphTargetDictionary)) {
           const weights = morphTargetInfluences;
           const [effort, pain] = name.endsWith('__jaw_open')
-            ? [0.33, 0.77]
+            ? [0.2, 0.86]
             : name.includes('eye_squint')
-              ? [0.21, 0.7]
+              ? [0.36, 0.83]
               : name.includes('brow_down')
-                ? [0.37, 0.55]
+                ? [0.52, 0.64]
                 : [0.03, 0.43];
           this.face.push({ weights, index, effort, pain, blink: name.includes('__eye_blink_') });
         }
@@ -135,8 +135,11 @@ export class MetaHumanRig {
     }
     for (const { bone, rest } of this.eyes) {
       bone.quaternion.copy(rest);
-      bone.rotateY(Math.sin(Math.floor(time * 1.7) * 2.4) * 0.036);
-      bone.rotateX(Math.sin(Math.floor(time * 1.13) * 1.8) * 0.021);
+      const glance = time * 1.7;
+      const beat = Math.floor(glance);
+      const blend = THREE.MathUtils.smoothstep(glance - beat, 0, 0.15);
+      bone.rotateY(THREE.MathUtils.lerp(Math.sin((beat - 1) * 2.4), Math.sin(beat * 2.4), blend) * 0.036);
+      bone.rotateX(Math.sin(time * 1.8) * 0.014);
     }
   }
 }

@@ -334,7 +334,15 @@ export class Boxer {
                   head,
                   pelvis,
                 )
-              : src.clone();
+              : src.name === 'eyes'
+                ? new THREE.MeshPhysicalMaterial({
+                    map: src.map,
+                    color: src.color,
+                    roughness: 0.28,
+                    clearcoat: 0.75,
+                    clearcoatRoughness: 0.12,
+                  })
+                : src.clone();
           c.envMapIntensity = 1.0;
           this.materials.push(c);
           return c;
@@ -431,10 +439,13 @@ export class Boxer {
     const red = mix(skin, skin.mul(vec3(1.05, 0.55, 0.5)), redness.clamp(0, 1).mul(0.75));
     const bruised = mix(red, skin.mul(vec3(0.42, 0.26, 0.36)), purple.clamp(0, 1).mul(0.8));
     m.colorNode = bruised;
-    const wet = mx_noise_float(p.mul(35)).mul(0.5).add(0.5);
+    const wet = mx_noise_float(p.mul(vec3(65, 19, 65)))
+      .mul(0.5)
+      .add(0.5);
+    const beads = tslSmoothstep(0.52, 0.79, mx_noise_float(p.mul(195)).mul(0.5).add(0.5));
     m.specularIntensityNode = wet.mul(0.26).add(0.36);
     m.roughnessNode = wet.mul(0.17).add(0.48).sub(this.sweat.mul(0.08));
-    m.clearcoatNode = this.sweat.mul(wet.mul(0.65).add(0.35)).mul(0.72).add(0.025);
+    m.clearcoatNode = this.sweat.mul(wet.mul(0.48).add(beads.mul(0.42)).add(0.22)).clamp(0, 1);
     m.clearcoatRoughnessNode = float(0.3).sub(this.sweat.mul(0.12));
     const rim = cameraPosition.sub(positionWorld).normalize().dot(normalWorld).clamp(0, 1).oneMinus().pow(3);
     m.emissiveNode = bruised.mul(vec3(0.085, 0.029, 0.017)).mul(rim);
@@ -454,7 +465,7 @@ export class Boxer {
   /** Clears bruises/sweat and stands the boxer up instantly (new match). */
   reset(): void {
     for (const u of Object.values(this.bruise)) u.value = 0;
-    this.sweat.value = 0;
+    this.sweat.value = 0.045;
     this.sprayAge = 1;
     this.spray.visible = false;
     this.downState = 'up';
@@ -685,7 +696,11 @@ export class Boxer {
 
   update(dt: number): void {
     this.breathe += dt;
-    this.sweat.value = Math.min(1, this.sweat.value + dt * 0.004);
+    const effort = Math.max(
+      THREE.MathUtils.smoothstep(Math.max(this.pose.left.wrist.z, this.pose.right.wrist.z), 0.35, 0.56),
+      Math.abs(this.pose.twist) * 0.75,
+    );
+    this.sweat.value = Math.min(1, this.sweat.value + dt * (0.006 + effort * 0.013));
     this.updateSpray(dt);
     if (this.collapseT > 0) {
       this.collapseT = Math.max(0, this.collapseT - dt);
@@ -786,8 +801,7 @@ export class Boxer {
       this.solveStance(dt, w, footwork);
     } else this.model.updateMatrixWorld(true);
     this.rig.apply();
-    const effort = THREE.MathUtils.smoothstep(Math.max(P.left.wrist.z, P.right.wrist.z), 0.38, 0.59);
-    this.rig.expression((effort * 0.85 + 0.15) * w, Math.min(1, this.hurtGlow * 2.85), this.breathe);
+    this.rig.expression((effort * 0.91 + 0.09) * w, Math.min(1, this.hurtGlow * 3.8), this.breathe);
     this.motionOrigin.copy(this.root.position);
     this.placeGlove('left');
     this.placeGlove('right');
