@@ -210,9 +210,9 @@ h2 {
 }
 @media (max-width: 560px) {
   .arena-menu {
-    justify-content: flex-end;
+    justify-content: safe flex-end;
     gap: 14px;
-    padding-bottom: max(26px, env(safe-area-inset-bottom));
+    padding-bottom: calc(62px + env(safe-area-inset-bottom));
     background: linear-gradient(0deg, #080911, #080911db 55%, #08091138 93%);
   }
   .arena-controls {
