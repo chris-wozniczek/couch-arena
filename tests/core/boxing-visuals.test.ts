@@ -9,7 +9,7 @@ import {
   Uint16BufferAttribute,
   Vector3,
 } from 'three/webgpu';
-import { snapshotPose } from '../../src/render/animators';
+import { defenseAccent, snapshotPose } from '../../src/render/animators';
 import { addBoxingKit } from '../../src/render/boxer-kit';
 import {
   HIPS_Y,
@@ -25,6 +25,13 @@ import { stanceFoot } from '../../src/render/footwork';
 import { gloveGeometry } from '../../src/render/gloves';
 
 describe('boxing visual assets', () => {
+  it('shows the full dodge before contact on short and long defense windows', () => {
+    for (const duration of [150, 185, 420]) {
+      expect(defenseAccent(0, duration)).toBe(0);
+      expect(defenseAccent(90, duration)).toBe(1);
+      expect(defenseAccent(duration, duration)).toBe(0);
+    }
+  });
   it('bounds physical render pixels on a high-DPI display at every tier', () => {
     const width = 3840;
     const height = 2160;

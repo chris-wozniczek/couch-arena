@@ -118,6 +118,12 @@ export function punchPath(
 
 const RETRACT_MS = 230;
 
+export function defenseAccent(elapsed: number, duration: number): number {
+  const attack = Math.min(62, duration * 0.32);
+  const release = Math.min(82, duration * 0.4);
+  return smoothstep(0, attack, elapsed) * (1 - smoothstep(duration - release, duration, elapsed));
+}
+
 export class AiAnimator {
   pose: BoxerPose;
   private lean = 0;
@@ -203,16 +209,16 @@ export class AiAnimator {
     } else this.strike = null;
 
     if (a.kind === 'defend') {
-      const k =
-        smoothstep(0, 1, clamp((now - a.start) / 110)) *
-        (1 - smoothstep(0, 1, clamp((now - (a.end - 140)) / 140)));
+      const k = defenseAccent(now - a.start, a.end - a.start);
       if (a.defense === 'slipLeft' || a.defense === 'slipRight') {
         const s = a.defense === 'slipLeft' ? -1 : 1;
-        lean = 0.2 * s * k;
-        duck = 0.05 * k;
-        twist = 0.18 * s * k;
+        lean = 0.32 * s * k;
+        duck = 0.08 * k;
+        twist = 0.25 * s * k;
+        for (const h of ['left', 'right'] as const) arms[h].wrist = lerp3(arms[h].wrist, CHIN_GUARD(h), k);
       } else if (a.defense === 'duck') {
-        duck = 0.24 * k;
+        duck = 0.34 * k;
+        lunge = -0.055 * k;
         for (const h of ['left', 'right'] as const) arms[h].wrist = lerp3(arms[h].wrist, CHIN_GUARD(h), k);
       } else {
         for (const h of ['left', 'right'] as const) {

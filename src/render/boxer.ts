@@ -149,6 +149,7 @@ export interface HitSpec {
   /** 0..1 visual strength. */
   strength: number;
   blocked: boolean;
+  broadcast?: boolean;
 }
 
 /**
@@ -629,7 +630,7 @@ export class Boxer {
 
   /** Physical hit reaction + bruising, shaped by punch type, side and target. */
   hit(h: HitSpec): void {
-    const k = h.strength * (h.blocked ? 0.3 : 1);
+    const k = Math.min(1, h.strength * (h.blocked ? 0.3 : h.broadcast ? 1.34 : 1));
     if (h.blocked) this.guardKnock.kick(3 + h.strength * 6);
     // +1 = the head/torso turns toward this boxer's left (away from the attacker's right hand).
     const side = h.hand === 'left' ? -1 : 1;
@@ -655,6 +656,7 @@ export class Boxer {
       } else if (h.type === 'uppercut') {
         this.headPitch.kick(-16 * k);
         this.torsoFold.kick(-2.5 * k);
+        if (h.broadcast) this.headSpringY.kick(-5 * k);
       } else {
         this.headPitch.kick(-(h.type === 'jab' ? 7 : 11) * k);
         this.headYaw.kick(side * 3 * k);
@@ -664,6 +666,7 @@ export class Boxer {
       this.torsoFold.kick(6 * k);
       this.armDrop.kick(6 * k);
       this.torsoTwist.kick(side * 2 * k);
+      if (h.broadcast) this.headSpringY.kick(4 * k);
     }
     if (!h.blocked && k > 0.54 && !this.isDown) {
       this.staggerT = 0.64;

@@ -15,6 +15,7 @@ import { DefenseHistory } from '../../core/netcode';
 import type { MatchSummary, ScoreMode } from '../../core/scoring';
 import type { DefenseKind, PunchEvent } from '../../core/types';
 import { AiAnimator } from '../../render/animators';
+import { RING_HALF } from '../../render/arena';
 import type { Clip } from '../../ui/recorder';
 import { FightHud } from '../../ui/hud';
 import type { GameContext, Mode } from '../context';
@@ -55,6 +56,9 @@ export class SingleMode implements Mode {
   private history = new DefenseHistory();
   private unsub: (() => void) | null = null;
   private stepX = 0;
+  private ropePressure = 0;
+  private retreat = 0;
+  private lastHeavyHit = -Infinity;
   private guardHeldSince = 0;
   private finished = false;
   private stopped = false;
@@ -124,12 +128,16 @@ export class SingleMode implements Mode {
       const { p, sf, defense, damageScale } = this.pending.shift()!;
       if (!this.match.fighting) continue;
       const r = resolvePunch(this.player, this.cpu, p, defense, sf, now, damageScale);
-      boxerImpact(this.ctx, world.opponent, p, r);
+      boxerImpact(this.ctx, world.opponent, p, r, true);
       this.hud.chip(
         `${punchLabel(p)} · ${RESULT_LABEL[r.result]}`,
         r.result === 'landed' ? 'landed' : r.result === 'blocked' ? 'blocked' : 'evaded',
       );
       if (r.result === 'landed') {
+        if (r.impact > 0.58) {
+          this.ropePressure = Math.min(RING_HALF - 0.76, this.ropePressure + r.impact * 1.05);
+          this.lastHeavyHit = now;
+        }
         this.ai.onHit(now, r.impact > 0.55);
         this.hud.combo(0, r.combo);
         if (r.counter) this.hud.call('COUNTER!', true);
@@ -271,6 +279,11 @@ export class SingleMode implements Mode {
     world.opponent.pose = pose;
     this.stepX += (this.ai.stepX - this.stepX) * Math.min(1, f.dt * 4);
     world.opponent.root.position.x = this.stepX;
+    if (this.match.fighting) {
+      if (now - this.lastHeavyHit > 720) this.ropePressure = Math.max(0, this.ropePressure - f.dt * 0.95);
+      this.retreat += (this.ropePressure - this.retreat) * Math.min(1, f.dt * 8);
+      world.opponent.root.position.z = -0.5 - this.retreat;
+    }
     world.opponent.lookAt(this.demo ? this.demoOpponent : world.camera.position);
     // First-person gloves + head from tracking (with latency-hiding prediction).
     const feat = tracker.predicted(now, input.latencyMs);

@@ -5,13 +5,19 @@ import type { Boxer } from '../render/boxer';
 import type { GameContext } from './context';
 
 /** Applies impact visuals when `victim` (a rendered boxer) is hit. */
-export function boxerImpact(ctx: GameContext, victim: Boxer, p: PunchEvent, r: Resolution): void {
+export function boxerImpact(
+  ctx: GameContext,
+  victim: Boxer,
+  p: PunchEvent,
+  r: Resolution,
+  broadcast = false,
+): void {
   if (r.result === 'slipped' || r.result === 'ducked') {
     ctx.sound.whoosh(p.speed / 5);
     return;
   }
   const blocked = r.result === 'blocked';
-  victim.hit({ type: p.type, hand: p.hand, target: p.target, strength: r.impact, blocked });
+  victim.hit({ type: p.type, hand: p.hand, target: p.target, strength: r.impact, blocked, broadcast });
   ctx.sound.impact(p.type, blocked ? 0.62 + r.impact * 0.25 : 0.6 + r.impact * 0.5, blocked);
   if (!blocked) {
     ctx.world.hitStop(40 + r.impact * 70);
