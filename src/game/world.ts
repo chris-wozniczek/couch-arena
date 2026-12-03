@@ -100,6 +100,9 @@ export class World {
     onProgress(0.35, 'Loading fighters');
     const loadingFighters = loadBoxerAssets(base, this.engine.info.tier);
     this.arena.loadEnvironment(this.engine.renderer);
+    onProgress(0.45, 'Baking bounce light');
+    this.arena.setTier(this.engine.info.tier);
+    this.arena.bakeBounceLight(this.engine.renderer, this.engine.info.tier);
     const assets = await loadingFighters;
     onProgress(0.75, 'Rigging');
     this.opponent = new Boxer(assets, { fighter: 0, gloveColor: 0xb3122a, trunkTint: 0xa91e37 });

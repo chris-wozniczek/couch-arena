@@ -1,7 +1,8 @@
 /**
  * The boxing arena: ring (mat, apron, posts, turnbuckles, sagging ropes), hanging light rig with shadowed
  * spotlights and volumetric light cones, stepped seating with an animated instanced crowd and camera
- * flashes, fog haze and HDRI image-based lighting.
+ * flashes, fog haze, studio image-based lighting and a baked L2 irradiance probe grid over the ring
+ * (coloured bounce from the canvas, apron, LED boards and crowd onto fighters, gloves and ropes).
  */
 import * as THREE from 'three/webgpu';
 import {
@@ -24,6 +25,7 @@ import {
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { LightProbeGrid } from 'three/addons/lighting/LightProbeGrid.js';
 import type { QualityTier } from './engine';
 import { bannerTexture, matTexture, photoTexture } from './textures';
 
@@ -31,6 +33,17 @@ export const RING_HALF = 3.05;
 export const RING_FLOOR = 0;
 const PLATFORM_H = 1.1;
 const ROPE_HEIGHTS = [0.46, 0.77, 1.08, 1.39];
+
+/**
+ * Irradiance probes per tier (x, y, z) over the ring interior. Each probe is one 16² cubemap capture at
+ * load; shading cost is a handful of 3D-texture fetches per lit pixel, independent of the count.
+ */
+export const PROBE_GRID: Record<QualityTier, readonly [number, number, number]> = {
+  low: [3, 2, 3],
+  medium: [4, 3, 4],
+  high: [6, 4, 6],
+  ultra: [6, 4, 6],
+};
 
 export class Arena {
   group = new THREE.Group();
@@ -40,6 +53,9 @@ export class Arena {
   private readonly lightCones: THREE.Mesh[] = [];
   private readonly crowdLayers: THREE.InstancedMesh[] = [];
   private readonly floorReflections = new THREE.Group();
+  /** Light sources themselves (lenses, bulbs, beams, flashes): hidden while baking bounce light. */
+  private readonly emitters: THREE.Object3D[] = [];
+  probes: LightProbeGrid | null = null;
   private tier?: QualityTier;
 
   constructor(private scene: THREE.Scene) {
@@ -82,6 +98,34 @@ export class Arena {
     pmrem.dispose();
     panel.dispose();
     for (const material of materials) material.dispose();
+  }
+
+  /**
+   * Bakes the ring's bounce light into an irradiance probe grid (call after the environment is set and
+   * before the fighters are added, so only the static arena is captured). The spotlights stay on so the
+   * surfaces are lit, but emissive bulbs, lenses and volumetric cones are hidden: the probes should hold
+   * only what the canvas, apron, ropes, boards and stands reflect back, not the lamps themselves.
+   */
+  bakeBounceLight(renderer: THREE.WebGPURenderer, tier: QualityTier): void {
+    const [x, y, z] = PROBE_GRID[tier];
+    const grid = new LightProbeGrid(RING_HALF * 1.84, 2.3, RING_HALF * 1.84, x, y, z);
+    grid.position.set(0, 1.3, 0);
+    const hidden = [...this.emitters, ...this.lightCones].filter((o) => o.visible);
+    for (const o of hidden) o.visible = false;
+    const fog = this.scene.fog;
+    this.scene.fog = null;
+    grid.bake(renderer, this.scene, {
+      cubemapSize: 16,
+      near: 0.05,
+      far: 40,
+      bounces: tier === 'low' ? 0 : 1,
+      sampleCount: 256,
+    });
+    this.scene.fog = fog;
+    for (const o of hidden) o.visible = true;
+    grid.intensity = 2.6;
+    this.probes = grid;
+    this.scene.add(grid);
   }
 
   private buildRing(): void {
@@ -273,7 +317,7 @@ export class Arena {
 
   private buildLights(): void {
     const s = this.scene;
-    s.add(new THREE.HemisphereLight(0x7080a0, 0x100808, 0.115));
+    s.add(new THREE.HemisphereLight(0x7080a0, 0x100808, 0.06));
 
     // Light rig: truss square over the ring.
     const trussMat = new THREE.MeshStandardMaterial({
@@ -318,14 +362,14 @@ export class Arena {
       }
     }
     s.add(new THREE.Mesh(mergeGeometries(truss)!, trussMat));
-    s.add(
-      new THREE.Mesh(
-        mergeGeometries(bulbs)!,
-        new THREE.MeshBasicMaterial({
-          color: new THREE.Color(0xffa859).multiplyScalar(2.8),
-        }),
-      ),
+    const bulbMesh = new THREE.Mesh(
+      mergeGeometries(bulbs)!,
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xffa859).multiplyScalar(2.8),
+      }),
     );
+    this.emitters.push(bulbMesh);
+    s.add(bulbMesh);
     for (const g of [...truss, ...bulbs]) g.dispose();
     this.buildVideoBoard();
 
@@ -374,6 +418,7 @@ export class Arena {
       const lens = new THREE.Mesh(new THREE.CircleGeometry(0.15, 24), lensMat);
       lens.position.set(x, y - 0.121, z);
       lens.rotation.x = Math.PI / 2;
+      this.emitters.push(lens);
       s.add(lens);
       // Volumetric cone.
       const dir = L.target.position.clone().sub(L.position);
@@ -560,6 +605,7 @@ export class Arena {
       flashes.setMatrixAt(i, m);
     }
     flashes.frustumCulled = false;
+    this.emitters.push(flashes);
     this.group.add(flashes);
   }
 
