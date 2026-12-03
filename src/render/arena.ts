@@ -27,6 +27,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { LightProbeGrid } from 'three/addons/lighting/LightProbeGrid.js';
 import type { QualityTier } from './engine';
+import { ArenaBounce, useTintedProbeGrid } from './bounce';
 import { ContactShadows } from './contact-shadows';
 import { Crowd, type Stands } from './crowd';
 import { bannerTexture, matTexture, photoTexture } from './textures';
@@ -56,6 +57,10 @@ export class Arena {
   group = new THREE.Group();
   /** Crowd excitement 0..1 (animates bounce + flash rate). */
   excitement = uniform(0.3);
+  /** LED boards, camera flashes and the runtime tint they put on the baked bounce light. */
+  readonly bounce = new ArenaBounce();
+  private readonly flashBurst = uniform(0);
+  private readonly ledBoards: THREE.MeshBasicMaterial[] = [];
   private keyLights: THREE.SpotLight[] = [];
   private shadowTurn = 0;
   /** Fighter contact shadows on the canvas. */
@@ -120,6 +125,7 @@ export class Arena {
    */
   bakeBounceLight(renderer: THREE.WebGPURenderer, tier: QualityTier): void {
     const [x, y, z] = PROBE_GRID[tier];
+    useTintedProbeGrid(renderer);
     const grid = new LightProbeGrid(RING_HALF * 1.84, 2.3, RING_HALF * 1.84, x, y, z);
     grid.position.set(0, 1.3, 0);
     const hidden = [...this.emitters, ...this.lightCones].filter((o) => o.visible);
@@ -519,7 +525,10 @@ export class Arena {
     const flashGeo = new THREE.SphereGeometry(0.03, 6, 4);
     const flashMat = new THREE.MeshBasicNodeMaterial();
     const slot = floor(time.mul(float(7)).add(hash(instanceIndex).mul(100)));
-    const pop = step(float(0.985).sub(this.excitement.mul(0.03)), hash(slot.add(instanceIndex.mul(13))));
+    const pop = step(
+      float(0.985).sub(this.excitement.mul(0.03)).sub(this.flashBurst.mul(0.05)),
+      hash(slot.add(instanceIndex.mul(13))),
+    );
     flashMat.colorNode = vec3(pop.mul(40));
     const flashes = new THREE.InstancedMesh(flashGeo, flashMat, 180);
     for (let i = 0; i < 180; i++) {
@@ -568,6 +577,7 @@ export class Arena {
       t.repeat.set(3, 1);
       t.needsUpdate = true;
       const mat = new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color(2.2, 2.2, 2.2) });
+      this.ledBoards.push(mat);
       const board = new THREE.Mesh(new THREE.PlaneGeometry(12, 0.5), mat);
       board.position.set(Math.sin(a) * 5.7, -PLATFORM_H + 0.3, Math.cos(a) * 5.7);
       board.rotation.y = a + Math.PI;
@@ -621,9 +631,23 @@ export class Arena {
     this.shadowTurn++;
   }
 
+  /** A landed punch: the crowd jumps, the LED boards strobe and camera flashes go off. */
+  react(strength: number): void {
+    this.crowd.react(strength);
+    this.bounce.hit(strength);
+  }
+
   update(dt: number, excitementTarget: number): void {
     this.excitement.value += (excitementTarget - this.excitement.value) * Math.min(1, dt * 1.5);
     this.crowd.update(dt);
+    const { bounce } = this;
+    bounce.update(dt, this.excitement.value);
+    this.flashBurst.value = bounce.flash;
+    for (const board of this.ledBoards) {
+      board.color.setScalar(2.2 * bounce.led);
+      board.map!.offset.x = (board.map!.offset.x + dt * 0.04) % 1;
+    }
+    this.probes?.color.copy(bounce.tint);
   }
 }
 

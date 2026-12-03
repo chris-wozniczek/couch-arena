@@ -144,7 +144,7 @@ export class World {
 
   /** Motion blur + flash kick on hits; the crowd jumps up on the big ones. */
   impactFx(strength: number, onPlayer: boolean): void {
-    this.arena.crowd.react(strength);
+    this.arena.react(strength);
     const fx = this.engine.fx;
     fx.blur.value = Math.max(fx.blur.value, 0.6 + strength * 1.2);
     this.engine.setMotionBlur(true);
