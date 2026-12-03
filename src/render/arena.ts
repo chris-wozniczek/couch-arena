@@ -138,8 +138,9 @@ export class Arena {
       map: matTex,
       color: 0xaab5cd,
       roughness: 1,
-      normalMap: photoTexture('denim_fabric_nor_gl', false, 7),
-      normalScale: new THREE.Vector2(0.48, 0.48),
+      roughnessMap: photoTexture('rough_linen_rough', false, 9),
+      normalMap: photoTexture('rough_linen_nor_gl', false, 9),
+      normalScale: new THREE.Vector2(0.55, 0.55),
     });
     const top = new THREE.Mesh(new RoundedBoxGeometry(S * 2 + 0.7, 0.12, S * 2 + 0.7, 4, 0.05), mat);
     top.position.y = RING_FLOOR - 0.06;
@@ -155,6 +156,7 @@ export class Arena {
         emissive: tint,
         emissiveIntensity: 0.7,
         roughness: 0.75,
+        roughnessMap: photoTexture('crepe_satin_rough', false, 3),
         normalMap: photoTexture('crepe_satin_nor_gl', false, 3),
         normalScale: new THREE.Vector2(0.4, 0.4),
         sheen: 0.5,
@@ -237,10 +239,18 @@ export class Arena {
       g.add(pad);
     });
 
-    // Ropes: slightly sagging tubes, alternating colors, glossy vinyl.
+    // Ropes: slightly sagging tubes in scanned faux-leather vinyl covers, alternating colors.
     const ropeMats = [0xb3122a, 0xf0f0f0, 0x1b3fa6, 0xf0f0f0].map(
       (c) =>
-        new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.2 }),
+        new THREE.MeshPhysicalMaterial({
+          color: c,
+          roughness: 0.62,
+          roughnessMap: photoTexture('fabric_leather_02_rough', false, [36, 1]),
+          normalMap: photoTexture('fabric_leather_02_nor_gl', false, [36, 1]),
+          normalScale: new THREE.Vector2(0.7, 0.7),
+          clearcoat: 0.7,
+          clearcoatRoughness: 0.3,
+        }),
     );
     for (let side = 0; side < 4; side++) {
       const a = corners[side]!;
@@ -446,9 +456,13 @@ export class Arena {
 
   private buildSeatingAndCrowd(): void {
     // Stepped seating banks on all four sides.
+    // Upholstered banks in a scanned wool weave (world-space box UVs, one tile per 0.6 m).
     const seatMat = new THREE.MeshStandardMaterial({
-      color: 0x171015,
+      color: 0x231820,
       roughness: 1,
+      roughnessMap: photoTexture('fabric031_rough'),
+      normalMap: photoTexture('fabric031_nor_gl'),
+      normalScale: new THREE.Vector2(0.9, 0.9),
     });
     const rows = 14;
     const seats: THREE.BufferGeometry[] = [];
@@ -465,7 +479,7 @@ export class Arena {
       }
     }
 
-    this.group.add(new THREE.Mesh(mergeGeometries(seats)!, seatMat));
+    this.group.add(new THREE.Mesh(boxProjectUVs(mergeGeometries(seats)!, 0.6), seatMat));
     for (const g of seats) g.dispose();
 
     const crowdMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85 });
@@ -680,4 +694,20 @@ export class Arena {
   update(dt: number, excitementTarget: number): void {
     this.excitement.value += (excitementTarget - this.excitement.value) * Math.min(1, dt * 1.5);
   }
+}
+
+/** Replaces UVs with axis-aligned world-space projections (dominant normal axis), `tile` metres per repeat. */
+function boxProjectUVs(geometry: THREE.BufferGeometry, tile: number): THREE.BufferGeometry {
+  const pos = geometry.getAttribute('position');
+  const nor = geometry.getAttribute('normal');
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+    const [ax, ay, az] = [Math.abs(nor.getX(i)), Math.abs(nor.getY(i)), Math.abs(nor.getZ(i))];
+    const [u, v] = ax >= ay && ax >= az ? [z, y] : ay >= az ? [x, z] : [x, y];
+    uvs[i * 2] = u / tile;
+    uvs[i * 2 + 1] = v / tile;
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  return geometry;
 }

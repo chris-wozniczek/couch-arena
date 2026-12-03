@@ -110,6 +110,7 @@ The cloud VM only verifies correctness. Real latency and performance have to be 
 - Hidden control rig and animation clips: [Quaternius](https://quaternius.com) _Universal Base Characters_ and _Universal Animation Library_, **CC0 1.0**.
 - Selected boxing movement and reaction curves are adapted from [Adobe Mixamo](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html). The game ships only quantized rig controls, not source FBXs, characters, or skeletons. To rebuild the curves from licensed 30 fps, skinless FBX exports, run `node scripts/retarget-boxing-motion.mjs <FBX directory> src/render/boxing-mocap.json`, then format the JSON. The script expects the `arena-<motion>.fbx` filenames.
 - Arena HDRI: [Poly Haven — Empty Warehouse 01](https://polyhaven.com/a/empty_warehouse_01) by Sergej Majboroda, **CC0**.
+- Scanned PBR maps (glove leather, canvas, apron, ropes, floor, seats): [Poly Haven](https://polyhaven.com) and [ambientCG](https://ambientcg.com), **CC0**; per-asset sources and per-tier sizes in [`public/textures/LICENSES.md`](public/textures/LICENSES.md).
 - Pose models: Google MediaPipe PoseLandmarker (full/heavy), **Apache 2.0**.
 - Test fixture `tests/fixtures/boxing-training.webm`: re-encoded from [“Boxing training”](https://commons.wikimedia.org/wiki/File:Boxing_training.webm) on Wikimedia Commons, **CC BY-SA 3.0**.
 - three.js (MIT), Convex (Apache 2.0), qrcode (MIT). All sound is synthesized at runtime with Web Audio.

@@ -1,5 +1,6 @@
 /** Procedurally generated textures (canvas) so the arena needs no large texture downloads. */
 import * as THREE from 'three/webgpu';
+import type { QualityTier } from './engine';
 
 const canvas = (w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] => {
   const c = document.createElement('canvas');
@@ -215,19 +216,58 @@ export function bannerTexture(text: string, bg: string, fg: string, w = 2048, h 
 const photoLoader = new THREE.TextureLoader();
 const photos = new Map<string, THREE.Texture>();
 
+/** Largest scanned-map size each tier may stream; every map is further capped by PHOTO_MAX. */
+export const PHOTO_RES: Record<QualityTier, number> = { low: 512, medium: 1024, high: 2048, ultra: 2048 };
+
+/** Largest size shipped per map in public/textures/{512,1k,2k} (mirrors scripts/fetch-textures.mjs). */
+export const PHOTO_MAX: Record<string, number> = {
+  leather_red_02_nor_gl: 1024,
+  leather_red_02_rough: 1024,
+  rough_linen_nor_gl: 2048,
+  rough_linen_rough: 1024,
+  crepe_satin_nor_gl: 1024,
+  crepe_satin_rough: 1024,
+  fabric_leather_02_nor_gl: 1024,
+  fabric_leather_02_rough: 1024,
+  hangar_concrete_floor_diff: 2048,
+  hangar_concrete_floor_nor_gl: 2048,
+  hangar_concrete_floor_rough: 2048,
+  fabric031_nor_gl: 1024,
+  fabric031_rough: 1024,
+};
+
+const PHOTO_DIRS: Record<number, string> = { 512: '512', 1024: '1k', 2048: '2k' };
+let photoRes = PHOTO_RES.medium;
+
+/** Picks the scanned-map resolution for the startup tier; call before building materials. */
+export function setPhotoTier(tier: QualityTier): void {
+  photoRes = PHOTO_RES[tier];
+}
+
+export function photoUrl(name: string, res = photoRes): string {
+  const max = PHOTO_MAX[name];
+  if (!max) throw new Error(`Unknown scanned texture ${name}`);
+  return `${import.meta.env.BASE_URL}textures/${PHOTO_DIRS[Math.min(res, max)]}/${name}.webp`;
+}
+
 /**
- * Photo-scanned PBR map from `public/textures` (CC0, Poly Haven). Returns immediately; the image streams in
- * and the material updates when it arrives.
+ * Photo-scanned PBR map from `public/textures` (CC0, Poly Haven / ambientCG; see LICENSES.md there).
+ * Returns immediately; the image streams in and the material updates when it arrives.
  */
-export function photoTexture(name: string, srgb = false, repeat = 1): THREE.Texture {
-  const key = `${name}/${srgb}/${repeat}`;
+export function photoTexture(
+  name: string,
+  srgb = false,
+  repeat: number | [number, number] = 1,
+): THREE.Texture {
+  const [rx, ry] = typeof repeat === 'number' ? [repeat, repeat] : repeat;
+  const key = `${name}/${srgb}/${rx}/${ry}`;
   const existing = photos.get(key);
   if (existing) return existing;
-  const t = photoLoader.load(`${import.meta.env.BASE_URL}textures/${name}.webp`);
+  const t = photoLoader.load(photoUrl(name));
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 16;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  t.repeat.set(repeat, repeat);
+  t.repeat.set(rx, ry);
   photos.set(key, t);
   return t;
 }

@@ -8,6 +8,7 @@ import { Arena } from '../render/arena';
 import { Boxer, loadBoxerAssets } from '../render/boxer';
 import { AUTO_TIER, Engine, TIERS, type QualityTier } from '../render/engine';
 import { FirstPersonGloves } from '../render/fpGloves';
+import { setPhotoTier } from '../render/textures';
 
 export type CameraMode = 'firstPerson' | 'side' | 'orbit' | 'replay' | 'corner' | 'overhead' | 'wide';
 
@@ -95,6 +96,7 @@ export class World {
     onProgress(0.05, 'Starting renderer');
     await this.engine.init();
     onProgress(0.2, 'Building arena');
+    setPhotoTier(this.engine.info.tier);
     this.arena = new Arena(this.scene);
     this.scene.add(this.camera);
     onProgress(0.35, 'Loading fighters');
