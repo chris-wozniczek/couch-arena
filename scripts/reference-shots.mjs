@@ -154,7 +154,8 @@ export async function renderShot({ shot }) {
   const shadows = () => {
     if (!w.arena.prepareShadows) return;
     w.arena.shadowTurn = 0;
-    w.arena.prepareShadows();
+    if (w.beforeRender) w.beforeRender();
+    else w.arena.prepareShadows();
   };
   const fx = w.engine.fx;
   fx.blur.value = fx.flash.value = fx.damage.value = fx.dofAmount.value = 0;

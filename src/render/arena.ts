@@ -21,11 +21,13 @@ import {
   mix,
   color,
   lights,
+  materialColor,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { LightProbeGrid } from 'three/addons/lighting/LightProbeGrid.js';
 import type { QualityTier } from './engine';
+import { ContactShadows } from './contact-shadows';
 import { Crowd, type Stands } from './crowd';
 import { bannerTexture, matTexture, photoTexture } from './textures';
 
@@ -56,6 +58,8 @@ export class Arena {
   excitement = uniform(0.3);
   private keyLights: THREE.SpotLight[] = [];
   private shadowTurn = 0;
+  /** Fighter contact shadows on the canvas. */
+  readonly contact = new ContactShadows(RING_FLOOR);
   private readonly lightCones: THREE.Mesh[] = [];
   crowd!: Crowd;
   private readonly floorReflections = new THREE.Group();
@@ -153,7 +157,7 @@ export class Arena {
     // Mat with slight padding lift.
     const matTex = matTexture();
     // Woven cotton-duck canvas: photo-scanned weave normal/roughness under the printed branding.
-    const mat = new THREE.MeshStandardMaterial({
+    const mat = new THREE.MeshStandardNodeMaterial({
       map: matTex,
       color: 0xaab5cd,
       roughness: 1,
@@ -161,6 +165,7 @@ export class Arena {
       normalMap: photoTexture('rough_linen_nor_gl', false, 9),
       normalScale: new THREE.Vector2(0.55, 0.55),
     });
+    mat.colorNode = materialColor.mul(this.contact.visibility());
     const top = new THREE.Mesh(new RoundedBoxGeometry(S * 2 + 0.7, 0.12, S * 2 + 0.7, 4, 0.05), mat);
     top.position.y = RING_FLOOR - 0.06;
     top.receiveShadow = true;

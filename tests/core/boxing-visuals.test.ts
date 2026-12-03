@@ -25,11 +25,11 @@ import { stanceFoot } from '../../src/render/footwork';
 import { gloveGeometry } from '../../src/render/gloves';
 
 describe('boxing visual assets', () => {
-  it('reserves GTAO and bloom for Medium and High', () => {
-    expect(TIERS.filter(hasArenaPost)).toEqual(['high', 'medium']);
+  it('keeps GTAO and bloom off Low', () => {
+    expect(TIERS.filter(hasArenaPost)).toEqual(['ultra', 'high', 'medium']);
   });
-  it('runs temporal AA only on Medium and High, keeping Low on single-pass SMAA', () => {
-    expect(TIERS.filter(hasTemporalAA)).toEqual(['high', 'medium']);
+  it('keeps Low on single-pass SMAA, temporal AA everywhere else', () => {
+    expect(TIERS.filter(hasTemporalAA)).toEqual(['ultra', 'high', 'medium']);
   });
   it('shows the full dodge before contact on short and long defense windows', () => {
     for (const duration of [150, 185, 420]) {

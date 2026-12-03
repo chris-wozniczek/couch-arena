@@ -580,6 +580,20 @@ export class Boxer {
     return this.rig.bones['head']!.getWorldPosition(out).add(tmpA.set(0, 0.08, 0));
   }
 
+  /** World positions of one foot's ankle and ball joints (contact shadows). */
+  footWorld(side: 'l' | 'r', ankle: THREE.Vector3, ball: THREE.Vector3): void {
+    const b = this.rig.bones;
+    b[`foot_${side}`]!.getWorldPosition(ankle);
+    const toe = b[`ball_${side}`];
+    if (toe) toe.getWorldPosition(ball);
+    else ball.copy(ankle);
+  }
+
+  /** World pelvis position. */
+  pelvisWorld(out = new THREE.Vector3()): THREE.Vector3 {
+    return this.rig.bones['pelvis']!.getWorldPosition(out);
+  }
+
   gloveWorld(hand: Hand, out = new THREE.Vector3()): THREE.Vector3 {
     return (hand === 'left' ? this.gloveL : this.gloveR).getWorldPosition(out);
   }

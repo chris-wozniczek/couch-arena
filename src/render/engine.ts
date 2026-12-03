@@ -2,7 +2,7 @@
  * Renderer + post-processing stack.
  *
  * WebGPU when available (three's WebGPURenderer falls back to its WebGL2 backend automatically), one TSL
- * pipeline for both: scene MRT (color, normals, velocity) → GTAO → bloom → temporal AA (Medium/High)
+ * pipeline for both: scene MRT (color, normals, velocity) → GTAO → bloom → temporal AA (Medium and up)
  * → motion blur (fast punches, hits, replays) → optional depth of field (fight intro, KO replay)
  * → centre-weighted auto exposure → AgX tone mapping → filmic display grade (contrast curve, split
  * tone, vibrance, vignette, grain) → SMAA on the tiers without TAA.
@@ -43,8 +43,9 @@ export type QualityTier = 'ultra' | 'high' | 'medium' | 'low';
 export const TIERS: readonly QualityTier[] = ['ultra', 'high', 'medium', 'low'];
 export const AUTO_TIER: QualityTier = 'medium';
 
+/** GTAO, bloom and temporal AA: every tier except Low. */
 export function hasArenaPost(tier: QualityTier): boolean {
-  return tier === 'medium' || tier === 'high';
+  return tier !== 'low';
 }
 
 /** Temporal AA (replaces SMAA) on the tiers that also run GTAO and bloom. */

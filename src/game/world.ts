@@ -114,11 +114,19 @@ export class World {
     this.second.root.position.set(0, 0, 0.5);
     this.second.root.visible = false;
     this.scene.add(this.opponent.root, this.second.root);
+    this.arena.contact.casters = [this.opponent, this.second];
     this.gloves = new FirstPersonGloves(this.camera);
     onProgress(0.9, 'Compiling shaders');
     await this.engine.renderer.compileAsync(this.scene, this.camera);
     onProgress(1, 'Ready');
     this.engine.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  /** Per-render scene prep (also driven by the reference-shot harness). */
+  beforeRender(): void {
+    this.arena.prepareShadows();
+    this.arena.contact.strength.value = this.engine.info.tier === 'low' ? 0 : 1;
+    this.arena.contact.update();
   }
 
   hitStop(ms: number): void {
@@ -213,7 +221,7 @@ export class World {
     this.arena.update(realDt, this.arena.excitement.value);
     if (now - this.lastRender >= this.minFrameMs) {
       this.lastRender = now;
-      this.arena.prepareShadows();
+      this.beforeRender();
       this.engine.render();
     }
     this.onAfterRender?.();
