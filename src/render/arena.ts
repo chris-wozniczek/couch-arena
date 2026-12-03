@@ -6,7 +6,6 @@
  */
 import * as THREE from 'three/webgpu';
 import {
-  positionLocal,
   positionWorld,
   cameraPosition,
   instanceIndex,
@@ -14,7 +13,6 @@ import {
   uniform,
   vec3,
   float,
-  sin,
   hash,
   normalWorld,
   uv,
@@ -27,12 +25,18 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { LightProbeGrid } from 'three/addons/lighting/LightProbeGrid.js';
 import type { QualityTier } from './engine';
+import { Crowd, type Stands } from './crowd';
 import { bannerTexture, matTexture, photoTexture } from './textures';
 
 export const RING_HALF = 3.05;
 export const RING_FLOOR = 0;
 const PLATFORM_H = 1.1;
 const ROPE_HEIGHTS = [0.46, 0.77, 1.08, 1.39];
+const STANDS: Stands = {
+  rows: 14,
+  dist: (r) => 6.2 + r * 0.9,
+  seat: (r) => -PLATFORM_H + 0.45 + r * 0.42,
+};
 
 /**
  * Irradiance probes per tier (x, y, z) over the ring interior. Each probe is one 16² cubemap capture at
@@ -51,7 +55,7 @@ export class Arena {
   excitement = uniform(0.3);
   private keyLights: THREE.SpotLight[] = [];
   private readonly lightCones: THREE.Mesh[] = [];
-  private readonly crowdLayers: THREE.InstancedMesh[] = [];
+  crowd!: Crowd;
   private readonly floorReflections = new THREE.Group();
   /** Light sources themselves (lenses, bulbs, beams, flashes): hidden while baking bounce light. */
   private readonly emitters: THREE.Object3D[] = [];
@@ -464,13 +468,13 @@ export class Arena {
       normalMap: photoTexture('fabric031_nor_gl'),
       normalScale: new THREE.Vector2(0.9, 0.9),
     });
-    const rows = 14;
+    const rows = STANDS.rows;
     const seats: THREE.BufferGeometry[] = [];
     for (let side = 0; side < 4; side++) {
       const a = (side * Math.PI) / 2;
       for (let r = 0; r < rows; r++) {
-        const d = 6.2 + r * 0.9;
-        const h = 0.45 + r * 0.42;
+        const d = STANDS.dist(r);
+        const h = STANDS.seat(r) + PLATFORM_H;
         seats.push(
           new THREE.BoxGeometry(2 * d + 2, h, 0.9)
             .rotateY(a)
@@ -482,122 +486,13 @@ export class Arena {
     this.group.add(new THREE.Mesh(boxProjectUVs(mergeGeometries(seats)!, 0.6), seatMat));
     for (const g of seats) g.dispose();
 
-    const crowdMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85 });
-    const h = hash(instanceIndex);
-    const h2 = hash(instanceIndex.add(911));
-    const bounce = sin(time.mul(float(6).add(h.mul(5))).add(h2.mul(40)))
-      .max(0)
-      .mul(this.excitement.mul(0.07).add(0.008));
-    const sway = sin(time.mul(2.3).add(h.mul(31)))
-      .mul(positionLocal.y)
-      .mul(0.038);
-    crowdMat.positionNode = positionLocal.add(vec3(sway, bounce, 0));
-    // Muted clothing, skin-toned heads, and rows fading into the dark away from the ring light.
-    const shirt = mix(
-      vec3(0.03, 0.035, 0.05),
-      vec3(h.mul(0.35), h2.mul(0.22), h.mul(h2).mul(0.4)).add(0.04),
-      step(0.45, h2),
-    );
-    const skinTone = mix(vec3(0.32, 0.2, 0.14), vec3(0.62, 0.44, 0.34), hash(instanceIndex.add(37)));
-    const isHead = step(0.68, positionLocal.y).mul(step(positionLocal.y, 0.93));
-    const falloff = float(1).sub(positionWorld.y.add(PLATFORM_H).div(5.8).clamp(0, 0.9));
-    const tint = mix(shirt, skinTone.mul(0.55), isHead);
-    crowdMat.colorNode = tint.mul(falloff);
-    crowdMat.emissiveNode = tint
-      .mul(vec3(0.42, 0.11, 0.061))
-      .mul(falloff.mul(falloff))
-      .mul(
-        sin(positionWorld.x.mul(0.55).add(positionWorld.z.mul(0.66)))
-          .mul(0.3)
-          .add(0.7),
-      );
-    const distantCrowd = crowdMat.clone();
-    distantCrowd.positionNode = null;
-    const cards = distantCrowd.clone();
-    cards.side = THREE.DoubleSide;
-    const audience = new THREE.Shape();
-    audience.moveTo(-0.23, 0.05);
-    audience.lineTo(-0.21, 0.51);
-    audience.quadraticCurveTo(-0.2, 0.65, -0.08, 0.65);
-    audience.quadraticCurveTo(-0.18, 0.95, 0.008, 0.93);
-    audience.quadraticCurveTo(0.17, 0.93, 0.08, 0.65);
-    audience.quadraticCurveTo(0.23, 0.63, 0.24, 0.48);
-    audience.lineTo(0.22, 0.05);
-    audience.closePath();
+    this.crowd = new Crowd(this.group, STANDS, this.excitement);
+
     const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
     const rng = (() => {
       let s = 7;
       return () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
     })();
-    const up = new THREE.Vector3(0, 1, 0);
-    for (const [from, to, count, detail] of [
-      [0, 3, 190, 2],
-      [3, 8, 730, 1],
-      [8, rows, 1680, 0],
-    ] as const) {
-      const torso = new THREE.CapsuleGeometry(0.19, 0.34, detail ? 3 : 1, detail === 2 ? 10 : 6);
-      torso.scale(1, 1, 0.68);
-      torso.translate(0, 0.38, 0);
-      const head = new THREE.SphereGeometry(0.105, detail === 2 ? 10 : 6, detail === 2 ? 7 : 4);
-      head.scale(0.86, 1.24, 0.9);
-      head.translate(0, 0.79, 0.012);
-      const parts: THREE.BufferGeometry[] =
-        detail === 0
-          ? [
-              new THREE.ShapeGeometry(audience, 3).rotateY(-0.38),
-              new THREE.ShapeGeometry(audience, 3).rotateY(0.38),
-            ]
-          : [torso, head];
-      if (detail === 0) {
-        torso.dispose();
-        head.dispose();
-      }
-      if (detail === 2) {
-        for (const side of [-1, 1]) {
-          parts.push(
-            new THREE.CapsuleGeometry(0.057, 0.3, 2, 6)
-              .rotateZ(side * 0.29)
-              .translate(side * 0.173, 0.42, 0.045),
-          );
-          parts.push(
-            new THREE.CapsuleGeometry(0.048, 0.15, 1, 6).rotateX(1.05).translate(side * 0.218, 0.32, 0.105),
-            new THREE.CapsuleGeometry(0.081, 0.23, 1, 6)
-              .rotateX(Math.PI / 2)
-              .translate(side * 0.091, 0.19, 0.135),
-          );
-          parts.push(new THREE.SphereGeometry(0.026, 6, 4).translate(side * 0.082, 0.78, 0.016));
-        }
-        parts.push(new THREE.SphereGeometry(0.075, 8, 4).scale(1.22, 0.44, 1.28).translate(0, 0.911, 0.013));
-        parts.push(new THREE.SphereGeometry(0.024, 6, 4).scale(0.62, 1.15, 1).translate(0, 0.787, 0.103));
-      }
-      const crowd = new THREE.InstancedMesh(
-        mergeGeometries(parts)!,
-        detail === 2 ? crowdMat : detail === 1 ? distantCrowd : cards,
-        count,
-      );
-      for (const part of parts) part.dispose();
-      let n = 0;
-      while (n < count) {
-        const side = Math.floor(rng() * 4);
-        const r = from + Math.floor(rng() * (to - from));
-        const d = 6.2 + r * 0.9;
-        const along = (rng() * 2 - 1) * (d - 0.25);
-        if (Math.abs(Math.abs(along) - d * 0.48) < 0.34 || Math.abs(along) < 0.46) continue;
-        const a = (side * Math.PI) / 2;
-        const y = -PLATFORM_H + 0.45 + r * 0.42;
-        const x = Math.sin(a) * d + Math.cos(a) * along;
-        const z = Math.cos(a) * d - Math.sin(a) * along;
-        q.setFromAxisAngle(up, a + Math.PI + (rng() - 0.5) * 0.75);
-        const sc = 0.84 + rng() * 0.28;
-        m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sc, sc * (0.85 + rng() * 0.24), sc));
-        crowd.setMatrixAt(n++, m);
-      }
-      crowd.computeBoundingSphere();
-      this.crowdLayers.push(crowd);
-      this.group.add(crowd);
-    }
-
     // Camera flashes: tiny emissive quads that pop randomly; bloom turns them into sparkles.
     const flashGeo = new THREE.SphereGeometry(0.03, 6, 4);
     const flashMat = new THREE.MeshBasicNodeMaterial();
@@ -683,9 +578,7 @@ export class Arena {
     if (tier === this.tier) return;
     this.tier = tier;
     this.floorReflections.visible = tier !== 'low';
-    const visible =
-      tier === 'low' ? [100, 500, 1020] : tier === 'medium' ? [142, 620, 1350] : [190, 730, 1680];
-    for (const [index, crowd] of this.crowdLayers.entries()) crowd.count = visible[index]!;
+    this.crowd.setTier(tier);
     for (const [index, cone] of this.lightCones.entries()) {
       cone.visible = tier === 'ultra' || tier === 'high' || (tier === 'medium' && index === 0);
     }
@@ -693,6 +586,7 @@ export class Arena {
 
   update(dt: number, excitementTarget: number): void {
     this.excitement.value += (excitementTarget - this.excitement.value) * Math.min(1, dt * 1.5);
+    this.crowd.update(dt);
   }
 }
 

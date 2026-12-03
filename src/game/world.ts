@@ -104,6 +104,7 @@ export class World {
     this.arena.loadEnvironment(this.engine.renderer);
     onProgress(0.45, 'Baking bounce light');
     this.arena.setTier(this.engine.info.tier);
+    this.arena.crowd.bakeImpostors(this.engine.renderer, this.engine.info.tier);
     this.arena.bakeBounceLight(this.engine.renderer, this.engine.info.tier);
     const assets = await loadingFighters;
     onProgress(0.75, 'Rigging');
@@ -133,8 +134,9 @@ export class World {
     this.shakeAmt = Math.min(0.08, this.shakeAmt + amount);
   }
 
-  /** Motion blur + flash kick on hits. */
+  /** Motion blur + flash kick on hits; the crowd jumps up on the big ones. */
   impactFx(strength: number, onPlayer: boolean): void {
+    this.arena.crowd.react(strength);
     const fx = this.engine.fx;
     fx.blur.value = Math.max(fx.blur.value, 0.6 + strength * 1.2);
     this.engine.setMotionBlur(true);
