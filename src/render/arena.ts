@@ -20,6 +20,7 @@ import {
   floor,
   mix,
   color,
+  lights,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -54,11 +55,14 @@ export class Arena {
   /** Crowd excitement 0..1 (animates bounce + flash rate). */
   excitement = uniform(0.3);
   private keyLights: THREE.SpotLight[] = [];
+  private shadowTurn = 0;
   private readonly lightCones: THREE.Mesh[] = [];
   crowd!: Crowd;
   private readonly floorReflections = new THREE.Group();
   /** Light sources themselves (lenses, bulbs, beams, flashes): hidden while baking bounce light. */
   private readonly emitters: THREE.Object3D[] = [];
+  /** Lit materials outside the probe grid (stands, floor). */
+  private readonly outsideMaterials: THREE.NodeMaterial[] = [];
   probes: LightProbeGrid | null = null;
   private tier?: QualityTier;
 
@@ -130,6 +134,17 @@ export class Arena {
     grid.intensity = 2.6;
     this.probes = grid;
     this.scene.add(grid);
+    // The grid only spans the ring: the stands and floor would just sample its clamped edge, so they
+    // skip the probe fetches (7 per lit pixel, a large share of the frame) and keep the other lights.
+    const others: THREE.Light[] = [];
+    this.scene.traverse((o) => {
+      if ((o as THREE.Light).isLight && o !== grid) others.push(o as THREE.Light);
+    });
+    const outside = lights(others);
+    for (const m of [...this.outsideMaterials, ...this.crowd.materials]) {
+      m.lightsNode = outside;
+      m.needsUpdate = true;
+    }
   }
 
   private buildRing(): void {
@@ -461,13 +476,14 @@ export class Arena {
   private buildSeatingAndCrowd(): void {
     // Stepped seating banks on all four sides.
     // Upholstered banks in a scanned wool weave (world-space box UVs, one tile per 0.6 m).
-    const seatMat = new THREE.MeshStandardMaterial({
+    const seatMat = new THREE.MeshStandardNodeMaterial({
       color: 0x231820,
       roughness: 1,
       roughnessMap: photoTexture('fabric031_rough'),
       normalMap: photoTexture('fabric031_nor_gl'),
       normalScale: new THREE.Vector2(0.9, 0.9),
     });
+    this.outsideMaterials.push(seatMat);
     const rows = STANDS.rows;
     const seats: THREE.BufferGeometry[] = [];
     for (let side = 0; side < 4; side++) {
@@ -520,7 +536,7 @@ export class Arena {
 
   private buildFloorAndScreens(): void {
     // Polished arena concrete: photo-scanned albedo/normal/roughness, darkened so spill light pools on it.
-    const floorMat = new THREE.MeshStandardMaterial({
+    const floorMat = new THREE.MeshStandardNodeMaterial({
       map: photoTexture('hangar_concrete_floor_diff', true, 7),
       color: 0x5a5a60,
       roughness: 0.75,
@@ -528,6 +544,7 @@ export class Arena {
       normalMap: photoTexture('hangar_concrete_floor_nor_gl', false, 7),
       metalness: 0,
     });
+    this.outsideMaterials.push(floorMat);
     const fl = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), floorMat);
     fl.rotation.x = -Math.PI / 2;
     fl.position.y = -PLATFORM_H - 0.1;
@@ -582,6 +599,20 @@ export class Arena {
     for (const [index, cone] of this.lightCones.entries()) {
       cone.visible = tier === 'ultra' || tier === 'high' || (tier === 'medium' && index === 0);
     }
+  }
+
+  /**
+   * Staggered shadow maps: the two key lights re-render their 2048² maps on alternate frames (the
+   * first frame renders both). Halves the per-frame shadow cost; a one-frame lag on one of two
+   * overlapping shadows is not visible at game frame rates.
+   */
+  prepareShadows(): void {
+    const n = this.keyLights.length;
+    for (const [i, light] of this.keyLights.entries()) {
+      light.shadow.autoUpdate = false;
+      if (this.shadowTurn === 0 || i === this.shadowTurn % n) light.shadow.needsUpdate = true;
+    }
+    this.shadowTurn++;
   }
 
   update(dt: number, excitementTarget: number): void {

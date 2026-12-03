@@ -29,20 +29,34 @@ describe('arena crowd', () => {
     expect([...limbs].sort()).toEqual([0, 1, 2, 3, 4]);
   });
 
-  it('fills distinct seats and thins evenly when the tier drops', () => {
+  it('fills distinct seats, splits each band by side and thins evenly when the tier drops', () => {
     const crowd = new Crowd(new THREE.Group(), stands, new THREE.UniformNode(0.3) as never);
-    const bands = crowd.group.children as THREE.Mesh<THREE.InstancedBufferGeometry>[];
-    expect(bands).toHaveLength(3);
-    for (const [i, mesh] of bands.entries()) {
-      const pos = mesh.geometry.getAttribute('iPos');
+    const meshes = crowd.group.children as THREE.Mesh<THREE.InstancedBufferGeometry>[];
+    expect(meshes).toHaveLength(12);
+    const band = (i: number) => meshes.filter((m) => m.userData.crowdBand === i);
+    const drawn = (i: number) => band(i).reduce((n, m) => n + m.geometry.instanceCount, 0);
+    for (let i = 0; i < 3; i++) {
       const seats = new Set<string>();
-      for (let k = 0; k < pos.count; k++) seats.add(`${pos.getX(k).toFixed(1)},${pos.getZ(k).toFixed(1)}`);
-      expect(seats.size).toBe(pos.count);
-      expect(pos.count).toBe(CROWD_COUNTS.high[i]);
-      expect(pos.count).toBeGreaterThan(CROWD_COUNTS.low[i]!);
+      for (const mesh of band(i)) {
+        expect(mesh.frustumCulled).toBe(true);
+        const pos = mesh.geometry.getAttribute('iPos');
+        const box = mesh.geometry.boundingBox!;
+        for (let k = 0; k < pos.count; k++) {
+          seats.add(`${pos.getX(k).toFixed(1)},${pos.getZ(k).toFixed(1)}`);
+          expect(box.containsPoint(new THREE.Vector3(pos.getX(k), pos.getY(k) + 1.5, pos.getZ(k)))).toBe(
+            true,
+          );
+        }
+      }
+      expect(seats.size).toBe(CROWD_COUNTS.high[i]);
+      expect(drawn(i)).toBe(CROWD_COUNTS.high[i]);
     }
     crowd.setTier('low');
-    expect(bands.map((b) => b.geometry.instanceCount)).toEqual([...CROWD_COUNTS.low]);
+    expect([0, 1, 2].map(drawn)).toEqual([...CROWD_COUNTS.low]);
+    for (let i = 0; i < 3; i++) {
+      for (const mesh of band(i))
+        expect(mesh.geometry.instanceCount).toBeGreaterThan(CROWD_COUNTS.low[i]! / 6);
+    }
   });
 
   it('mirrors the shader hash on the CPU (impostor cells cover every hair style)', () => {

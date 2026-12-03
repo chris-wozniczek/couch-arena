@@ -206,13 +206,19 @@ interface Pose {
   bob: F;
 }
 
+interface CrowdBand {
+  parts: Array<{ mesh: THREE.Mesh; geometry: THREE.InstancedBufferGeometry; ranks: number[] }>;
+}
+
 export class Crowd {
   /** Seconds, advanced by `update` (shader animation clock; deterministic with the game loop). */
   readonly clock = uniform(0);
+  /** Lit crowd materials (the arena points them at a lights list without the ring's probe grid). */
+  readonly materials: THREE.NodeMaterial[] = [];
   private readonly hitAt = uniform(-100);
   private readonly hitStrength = uniform(0);
-  private readonly bands: THREE.Mesh[] = [];
-  private readonly geometries: THREE.InstancedBufferGeometry[] = [];
+  /** Per band, one mesh per stand side so the frustum culls the stands behind the camera. */
+  private readonly bands: CrowdBand[] = [];
   private atlas: THREE.RenderTarget | null = null;
   private readonly atlasNode = texture(new THREE.Texture());
 
@@ -227,7 +233,7 @@ export class Crowd {
     this.addBand(personGeometry(false), slots[1]!, max[1], this.bodyMaterial());
     const quad = new THREE.PlaneGeometry(CELL_W, CELL_H).translate(0, CELL_Y0 + CELL_H / 2, 0);
     this.addBand(quad, slots[2]!, max[2], this.impostorMaterial());
-    this.bands[2]!.visible = false;
+    this.setBandVisible(2, false);
   }
 
   /** Every seat in rows [from, to), shuffled so lower tiers thin the crowd evenly. */
@@ -258,25 +264,59 @@ export class Crowd {
     return out;
   }
 
-  private addBand(base: THREE.BufferGeometry, slots: number[][], count: number, material: THREE.Material) {
+  private addBand(
+    base: THREE.BufferGeometry,
+    slots: number[][],
+    count: number,
+    material: THREE.NodeMaterial,
+  ) {
+    this.materials.push(material);
     const n = Math.min(count, slots.length);
-    const g = new THREE.InstancedBufferGeometry();
-    g.index = base.index;
-    for (const [name, attr] of Object.entries(base.attributes)) g.setAttribute(name, attr);
-    const pos = new Float32Array(n * 4);
-    const meta = new Float32Array(n * 4);
+    // Slots stay in their shuffled order; each side keeps the global rank of its people so a lower
+    // tier draws exactly the first `count` of them, spread evenly over the four sides.
+    const sides: Array<{ ranks: number[]; slots: number[][] }> = Array.from({ length: 4 }, () => ({
+      ranks: [],
+      slots: [],
+    }));
     for (let i = 0; i < n; i++) {
-      pos.set(slots[i]!.slice(0, 4), i * 4);
-      meta.set(slots[i]!.slice(4, 8), i * 4);
+      const [x, , z] = slots[i]!;
+      const side = Math.abs(z!) >= Math.abs(x!) ? (z! > 0 ? 0 : 2) : x! > 0 ? 1 : 3;
+      sides[side]!.ranks.push(i);
+      sides[side]!.slots.push(slots[i]!);
     }
-    g.setAttribute('iPos', new THREE.InstancedBufferAttribute(pos, 4));
-    g.setAttribute('iMeta', new THREE.InstancedBufferAttribute(meta, 4));
-    g.instanceCount = n;
-    const mesh = new THREE.Mesh(g, material);
-    mesh.frustumCulled = false;
-    this.geometries.push(g);
-    this.bands.push(mesh);
-    this.group.add(mesh);
+    const band: CrowdBand = { parts: [] };
+    for (const side of sides) {
+      const k = side.slots.length;
+      const g = new THREE.InstancedBufferGeometry();
+      g.index = base.index;
+      for (const [name, attr] of Object.entries(base.attributes)) g.setAttribute(name, attr);
+      const pos = new Float32Array(k * 4);
+      const meta = new Float32Array(k * 4);
+      const box = new THREE.Box3();
+      for (let i = 0; i < k; i++) {
+        const slot = side.slots[i]!;
+        pos.set(slot.slice(0, 4), i * 4);
+        meta.set(slot.slice(4, 8), i * 4);
+        box.expandByPoint(new THREE.Vector3(slot[0], slot[1], slot[2]));
+      }
+      // People stand up to ~2.3 m above their seat with arms raised, and lean or reach ~0.8 m.
+      box.max.y += 2.4;
+      box.expandByScalar(0.8);
+      g.boundingBox = box;
+      g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+      g.setAttribute('iPos', new THREE.InstancedBufferAttribute(pos, 4));
+      g.setAttribute('iMeta', new THREE.InstancedBufferAttribute(meta, 4));
+      g.instanceCount = k;
+      const mesh = new THREE.Mesh(g, material);
+      mesh.userData.crowdBand = this.bands.length;
+      band.parts.push({ mesh, geometry: g, ranks: side.ranks });
+      this.group.add(mesh);
+    }
+    this.bands.push(band);
+  }
+
+  private setBandVisible(index: number, visible: boolean): void {
+    for (const part of this.bands[index]!.parts) part.mesh.visible = visible;
   }
 
   /** 0..1 envelope of this person's reaction to the latest hit (staggered outwards from the ring). */
@@ -535,7 +575,7 @@ export class Crowd {
     material.dispose();
     this.atlas = rt;
     this.atlasNode.value = rt.texture;
-    this.bands[2]!.visible = true;
+    this.setBandVisible(2, true);
   }
 
   /** Seeds whose hair-style hash lands on bald, short, long and cap respectively (matches `rig`). */
@@ -567,8 +607,12 @@ export class Crowd {
 
   setTier(tier: QualityTier): void {
     const counts = CROWD_COUNTS[tier];
-    for (const [i, g] of this.geometries.entries()) {
-      g.instanceCount = Math.min(counts[i]!, g.getAttribute('iPos').count);
+    for (const [i, band] of this.bands.entries()) {
+      for (const part of band.parts) {
+        let k = 0;
+        while (k < part.ranks.length && part.ranks[k]! < counts[i]!) k++;
+        part.geometry.instanceCount = k;
+      }
     }
   }
 

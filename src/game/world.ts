@@ -213,6 +213,7 @@ export class World {
     this.arena.update(realDt, this.arena.excitement.value);
     if (now - this.lastRender >= this.minFrameMs) {
       this.lastRender = now;
+      this.arena.prepareShadows();
       this.engine.render();
     }
     this.onAfterRender?.();

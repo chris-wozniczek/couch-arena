@@ -150,6 +150,12 @@ export async function renderShot({ shot }) {
   const clock = window.__refClock;
   const raf = () => new Promise((r) => requestAnimationFrame(() => r()));
   w.paused = true;
+  // Shots refresh every shadow map each frame (no stagger), so they match builds without staggering.
+  const shadows = () => {
+    if (!w.arena.prepareShadows) return;
+    w.arena.shadowTurn = 0;
+    w.arena.prepareShadows();
+  };
   const fx = w.engine.fx;
   fx.blur.value = fx.flash.value = fx.damage.value = fx.dofAmount.value = 0;
   w.engine.setDof(false);
@@ -158,7 +164,14 @@ export async function renderShot({ shot }) {
   w.gloves.group.visible = false;
   const two = shot !== 'closeup' && shot !== 'menu';
   w.setTwoBoxers(two);
-  for (const b of [w.opponent, w.second]) b.reset();
+  for (const b of [w.opponent, w.second]) {
+    b.reset();
+    // Restart the idle clip from frame 0: otherwise its phase depends on how long the menu ran.
+    b.mixer.stopAllAction();
+    b.current = null;
+    b.play('Idle_Loop', 0);
+    b.mixer.setTime(0);
+  }
   const cam = w.camera;
   const look = (x, y, z) => cam.lookAt(x, y, z);
   const place = (x, y, z, fov) => {
@@ -196,9 +209,10 @@ export async function renderShot({ shot }) {
   } else if (shot === 'closeup') {
     w.opponent.lookAt(new cam.position.constructor(0.25, 1.62, 0.6));
     for (let i = 0; i < 10; i++) step(1 / 60);
-    const head = w.opponent.headWorld();
+    // Framing uses fixed points, not the head bone: the idle pose carries procedural state from the
+    // menu that varies with load time, and a few millimetres of head motion would shift the frame.
     place(0.25, 1.62, 0.6, 30);
-    look(head.x, head.y - 0.12, head.z);
+    look(-0.01, 1.6, -0.41);
   } else if (shot === 'hit') {
     place(2.15, 1.55, 0.55, 38);
     look(0, 1.45, -0.15);
@@ -210,13 +224,13 @@ export async function renderShot({ shot }) {
   } else if (shot === 'replay') {
     const c = w.opponent.root.position;
     place(c.x + Math.sin(0.8) * 2.1, 1.25, c.z + Math.cos(0.8) * 2.1, 38);
-    const head = w.opponent.headWorld();
-    look(head.x, head.y - 0.35, head.z);
+    look(c.x - 0.03, 1.37, c.z + 0.09);
   }
   if (shot === 'hit' || shot === 'replay') {
     // Warm temporal history on the pre-hit frame, then land a heavy cross and render the impact.
     for (let i = 0; i < 36; i++) {
       step(1 / 60);
+      shadows();
       w.engine.render();
       await raf();
     }
@@ -240,6 +254,7 @@ export async function renderShot({ shot }) {
     step(shot === 'replay' ? 0.3 / 60 : 1 / 60);
     if (shot === 'hit') fx.blur.value *= Math.exp(-9 / 60);
     if (shot === 'replay') fx.focus.value = cam.position.distanceTo(w.opponent.headWorld());
+    shadows();
     w.engine.render();
     await raf();
   }

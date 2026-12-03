@@ -265,7 +265,16 @@ export class Engine {
   }
 
   render(): void {
-    this.pipeline.render();
+    // One scene-graph update per frame: the scene pass and each shadow-casting light would otherwise
+    // re-walk every node (two rigs of ~370 bones) on the CPU.
+    const { scene } = this;
+    scene.updateMatrixWorld();
+    scene.matrixWorldAutoUpdate = false;
+    try {
+      this.pipeline.render();
+    } finally {
+      scene.matrixWorldAutoUpdate = true;
+    }
     this.exposure?.update(this.renderer);
   }
 }
