@@ -391,8 +391,8 @@ export class Boxer {
     bind: THREE.Matrix4,
     head: THREE.Vector3,
     pelvis: THREE.Vector3,
-  ): THREE.MeshPhysicalNodeMaterial {
-    const m = new THREE.MeshPhysicalNodeMaterial();
+  ): THREE.MeshSSSNodeMaterial {
+    const m = new THREE.MeshSSSNodeMaterial();
     m.name = src.name;
     m.map = src.map;
     m.normalMap = src.normalMap;
@@ -402,8 +402,8 @@ export class Boxer {
     m.roughness = src.roughness;
     m.metalness = src.metalness;
     m.color.set(0xffffff);
-    m.sheen = 0.19;
-    m.sheenRoughness = 0.55;
+    m.sheen = 0.12;
+    m.sheenRoughness = 0.6;
     m.sheenColor = new THREE.Color(0xd08a70);
     const bodySkin = src.name === 'body';
     if (src.normalMap) {
@@ -439,6 +439,14 @@ export class Boxer {
     const red = mix(skin, skin.mul(vec3(1.05, 0.55, 0.5)), redness.clamp(0, 1).mul(0.75));
     const bruised = mix(red, skin.mul(vec3(0.42, 0.26, 0.36)), purple.clamp(0, 1).mul(0.8));
     m.colorNode = bruised;
+    // Subsurface scattering (wrap-around translucency): blood-red light bleeds past the terminator and
+    // glows through thin edges (ears, nostrils, knuckles) when the rim lights are behind the fighter.
+    m.thicknessColorNode = bruised.mul(vec3(1.0, 0.3, 0.18));
+    m.thicknessDistortionNode = float(0.2);
+    m.thicknessAmbientNode = float(0);
+    m.thicknessAttenuationNode = float(0.1);
+    m.thicknessPowerNode = float(4);
+    m.thicknessScaleNode = float(1.2);
     const wet = mx_noise_float(p.mul(vec3(65, 19, 65)))
       .mul(0.5)
       .add(0.5);

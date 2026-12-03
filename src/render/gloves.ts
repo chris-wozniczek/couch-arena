@@ -1,6 +1,16 @@
 /** Boxing glove geometry + leather materials, shared by the first-person gloves and the 3D boxers. */
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  float,
+  materialColor,
+  materialRoughness,
+  mix,
+  mx_noise_float,
+  positionGeometry,
+  smoothstep,
+  vec3,
+} from 'three/tsl';
 import { photoTexture } from './textures';
 
 const profile = [
@@ -114,9 +124,13 @@ export function gloveGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
-/** Grained, lightly waxed leather (photo-scanned grain normal/roughness) with a glossy top coat. */
-export function leatherMaterial(color: number): THREE.MeshPhysicalMaterial {
-  return new THREE.MeshPhysicalMaterial({
+/**
+ * Grained, lightly waxed leather (photo-scanned grain normal/roughness) with a glossy top coat, worn
+ * where gloves take the punishment: scuffed, matte, slightly lighter patches over the knuckles and
+ * darker creases across the finger fold.
+ */
+export function leatherMaterial(color: number): THREE.MeshPhysicalNodeMaterial {
+  const m = new THREE.MeshPhysicalNodeMaterial({
     color,
     roughness: 0.58,
     roughnessMap: photoTexture('leather_red_02_rough', false, 2),
@@ -128,6 +142,32 @@ export function leatherMaterial(color: number): THREE.MeshPhysicalMaterial {
     sheenRoughness: 0.5,
     sheenColor: new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.35),
   });
+  const p = positionGeometry;
+  // Knuckles face +z; wear fades in over the striking surface and the top of the fist.
+  const strike = smoothstep(0.05, 0.095, p.z).mul(smoothstep(-0.03, 0.03, p.y).mul(0.4).add(0.6));
+  const blotch = smoothstep(0.05, 0.6, mx_noise_float(p.mul(48)).mul(0.5).add(0.5));
+  const scratches = smoothstep(
+    0.62,
+    0.9,
+    mx_noise_float(p.mul(vec3(420, 40, 110)))
+      .mul(0.5)
+      .add(0.5),
+  );
+  const wear = strike.mul(blotch.mul(0.4).add(scratches.mul(0.35))).clamp(0, 1);
+  const crease = smoothstep(
+    0.75,
+    1,
+    mx_noise_float(p.mul(vec3(14, 160, 14)))
+      .abs()
+      .oneMinus(),
+  )
+    .mul(smoothstep(0.03, 0.06, p.z))
+    .mul(0.5);
+  const scuffed = mix(materialColor.rgb, materialColor.rgb.mul(1.1).add(0.015), wear);
+  m.colorNode = scuffed.mul(crease.mul(-0.35).add(1));
+  m.roughnessNode = mix(materialRoughness, float(0.78), wear.mul(0.7)).add(crease.mul(0.1));
+  m.clearcoatNode = float(0.57).mul(wear.mul(-0.6).add(1));
+  return m;
 }
 
 const wrapMaterial = new THREE.MeshStandardMaterial({ color: 0xc8bdae, roughness: 0.92 });

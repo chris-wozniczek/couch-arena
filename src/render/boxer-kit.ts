@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bumpMap, float, materialRoughness, mx_noise_float, positionGeometry, vec3 } from 'three/tsl';
 
 const boot = new THREE.MeshPhysicalMaterial({
   color: 0x1c1c23,
@@ -12,16 +13,26 @@ const boot = new THREE.MeshPhysicalMaterial({
 });
 const rubber = new THREE.MeshStandardMaterial({ color: 0x0c0b0e, roughness: 0.88 });
 const textile = new THREE.MeshStandardMaterial({ color: 0xded8cb, roughness: 0.93 });
-const satin = new THREE.MeshPhysicalMaterial({
+/**
+ * Satin trunks: a soft sheen lobe with only a thin top coat (more clearcoat reads as plastic), and
+ * crinkles plus a fine weave bumped in bind-pose space so the fabric texture sticks to the rig.
+ */
+const satin = new THREE.MeshPhysicalNodeMaterial({
   vertexColors: true,
-  roughness: 0.43,
-  sheen: 0.72,
-  sheenColor: new THREE.Color(0xc0a3a0),
-  sheenRoughness: 0.42,
-  clearcoat: 0.32,
-  clearcoatRoughness: 0.42,
+  roughness: 0.4,
+  sheen: 0.55,
+  sheenColor: new THREE.Color(0xd8c2bc),
+  sheenRoughness: 0.32,
+  clearcoat: 0.12,
+  clearcoatRoughness: 0.5,
   side: THREE.DoubleSide,
 });
+{
+  const crinkle = mx_noise_float(positionGeometry.mul(vec3(34, 9, 34)));
+  const weave = mx_noise_float(positionGeometry.mul(vec3(900, 260, 900)));
+  satin.normalNode = bumpMap(crinkle.mul(0.6).add(weave.mul(0.08)), float(0.05));
+  satin.roughnessNode = materialRoughness.mul(crinkle.mul(0.18).add(1));
+}
 
 type ClothVertex = {
   position: THREE.Vector3;
