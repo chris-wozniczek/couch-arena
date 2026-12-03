@@ -20,13 +20,16 @@ import {
   sampleBoxingMotion,
   sampleBoxingReaction,
 } from '../../src/render/boxing-mocap';
-import { AUTO_TIER, hasArenaPost, renderPixelRatio, TIERS } from '../../src/render/engine';
+import { AUTO_TIER, hasArenaPost, hasTemporalAA, renderPixelRatio, TIERS } from '../../src/render/engine';
 import { stanceFoot } from '../../src/render/footwork';
 import { gloveGeometry } from '../../src/render/gloves';
 
 describe('boxing visual assets', () => {
   it('reserves GTAO and bloom for Medium and High', () => {
     expect(TIERS.filter(hasArenaPost)).toEqual(['high', 'medium']);
+  });
+  it('runs temporal AA only on Medium and High, keeping Low on single-pass SMAA', () => {
+    expect(TIERS.filter(hasTemporalAA)).toEqual(['high', 'medium']);
   });
   it('shows the full dodge before contact on short and long defense windows', () => {
     for (const duration of [150, 185, 420]) {

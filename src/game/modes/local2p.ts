@@ -78,11 +78,13 @@ export class LocalTwoPlayerMode implements Mode {
       if (e.type === 'bell') sound.bell(e.kind === 'start' ? 1 : 3);
       else if (e.type === 'phase') {
         if (e.phase === 'countdown') {
+          if (e.round === 1) world.setIntro(true);
           this.hud.call(`ROUND ${e.round}`);
           sound.announce(`Round ${e.round}!`);
-        } else if (e.phase === 'fight' && this.match.downFighter === null && this.match.count === 0)
+        } else if (e.phase === 'fight' && this.match.downFighter === null && this.match.count === 0) {
+          world.setIntro(false);
           this.hud.call('FIGHT!', true);
-        else if (e.phase === 'knockdown') {
+        } else if (e.phase === 'knockdown') {
           const f = this.match.downFighter!;
           this.pending = [];
           this.boxer(f).knockDown();
@@ -171,6 +173,7 @@ export class LocalTwoPlayerMode implements Mode {
     this.unsub?.();
     this.hud?.destroy();
     this.ctx.input.setPlayers(1);
+    this.ctx.world.setIntro(false);
     this.ctx.world.setTwoBoxers(false);
   }
 }

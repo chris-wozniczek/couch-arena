@@ -19,10 +19,11 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { chromium } from '@playwright/test';
 import sharp from 'sharp';
 
-function resolveChromePath() {
+export function resolveChromePath() {
   if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH;
   const dir = '/opt/.devin/chrome/chrome';
   if (existsSync(dir)) {
@@ -35,7 +36,7 @@ function resolveChromePath() {
 }
 
 export const SHOTS = ['menu', 'ringside', 'closeup', 'hit', 'crowd', 'replay'];
-const VIEWPORT = { width: 1920, height: 1080 };
+export const VIEWPORT = { width: 1920, height: 1080 };
 
 function parseArgs(argv) {
   const args = {
@@ -76,7 +77,7 @@ function gpuMemoryMiB() {
   }
 }
 
-const launchArgs = [
+export const launchArgs = [
   '--use-angle=vulkan',
   '--enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan',
   '--enable-unsafe-webgpu',
@@ -113,7 +114,7 @@ async function gpuReport(browser) {
 }
 
 /** Frozen clock + seeded Math.random, installed before any app code runs. */
-function deterministicInit() {
+export function deterministicInit() {
   let seed = 0x2f6b1d;
   Math.random = () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -144,7 +145,7 @@ function deterministicInit() {
  * virtual clock (temporal effects converge the same way every run), presenting each frame.
  * Only uses World/Boxer/Engine APIs that predate the visual upgrade, so it runs on old builds too.
  */
-async function renderShot({ shot }) {
+export async function renderShot({ shot }) {
   const w = window.couchArena.world;
   const clock = window.__refClock;
   const raf = () => new Promise((r) => requestAnimationFrame(() => r()));
@@ -243,7 +244,8 @@ async function renderShot({ shot }) {
     await raf();
   }
   await raf();
-  return { tier: w.engine.info.tier, backend: w.engine.info.backend };
+  const exposure = await w.engine.exposure?.readback(w.engine.renderer);
+  return { tier: w.engine.info.tier, backend: w.engine.info.backend, exposure };
 }
 
 /** Runs inside the page: real-time demo bout, measuring every rAF interval. */
@@ -337,7 +339,7 @@ async function runTier(args, tier, browserInfo) {
   await page.waitForTimeout(1500);
   const shotDir = join(args.out, tier);
   const takeShots = args.shotsTier === 'all' || args.shotsTier === tier;
-  let info = null;
+  const info = {};
   if (takeShots) {
     mkdirSync(shotDir, { recursive: true });
     for (const shot of SHOTS) {
@@ -347,7 +349,7 @@ async function runTier(args, tier, browserInfo) {
           el.style.visibility = hide ? 'hidden' : '';
         }
       }, shot !== 'menu');
-      info = await page.evaluate(renderShot, { shot });
+      info[shot] = await page.evaluate(renderShot, { shot });
       await page.screenshot({ path: join(shotDir, `${shot}.png`) });
     }
     await page.evaluate(() => {
@@ -439,4 +441,4 @@ async function main() {
   console.log(`GPU: ${browserInfo.gpu?.glRenderer} · WebGPU ${browserInfo.gpu?.webgpu}`);
 }
 
-await main();
+if (import.meta.url === pathToFileURL(process.argv[1]).href) await main();

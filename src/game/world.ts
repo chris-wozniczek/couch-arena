@@ -59,6 +59,13 @@ export class World {
   private camTarget = new THREE.Vector3();
   private lastCameraMode: CameraMode | null = null;
   private replayOverhead = false;
+  /** Fight-intro depth of field: 0..1 blend, eased in and out. */
+  private intro = false;
+  private introDof = 0;
+  private introDofOn = false;
+  /** Previous camera-space glove positions, for punch motion blur. */
+  private gloveTrack: THREE.Vector3[] = [];
+  private cutFrame = true;
   paused = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -130,6 +137,11 @@ export class World {
     else fx.flash.value = Math.max(fx.flash.value, 0.03 + strength * 0.05);
   }
 
+  /** Shallow focus on the opponent while the tale of the tape / round call is up. */
+  setIntro(on: boolean): void {
+    this.intro = on;
+  }
+
   setTwoBoxers(on: boolean): void {
     this.second.root.visible = on;
     this.gloves.visible = !on;
@@ -189,6 +201,8 @@ export class World {
       this.record(now);
     }
     this.updateCamera(realDt, now);
+    this.updateIntroDof(realDt);
+    this.punchBlur(realDt);
     this.arena.update(realDt, this.arena.excitement.value);
     if (now - this.lastRender >= this.minFrameMs) {
       this.lastRender = now;
@@ -223,6 +237,61 @@ export class World {
     fx.dofAmount.value = this.replayOverhead ? 0 : 0.9;
     const head = this.opponent.headWorld();
     fx.focus.value = this.camera.position.distanceTo(head);
+    // Film shutter in slow motion: velocities per displayed frame shrink with the replay speed.
+    fx.blur.value = Math.max(fx.blur.value, 0.3 / r.speed);
+    this.engine.setMotionBlur(true);
+  }
+
+  private updateIntroDof(dt: number): void {
+    if (this.replaying) return;
+    const target = this.intro && this.engine.info.tier !== 'low' ? 1 : 0;
+    this.introDof += (target - this.introDof) * Math.min(1, dt * (target ? 5 : 2.2));
+    const fx = this.engine.fx;
+    if (this.introDof > 0.02) {
+      this.introDofOn = true;
+      this.engine.setDof(true);
+      fx.dofAmount.value = 0.8 * this.introDof;
+      fx.focus.value = this.camera.position.distanceTo(this.opponent.headWorld());
+    } else if (this.introDofOn) {
+      this.introDofOn = false;
+      this.introDof = 0;
+      fx.dofAmount.value = 0;
+      this.engine.setDof(false);
+    }
+  }
+
+  /**
+   * Fast gloves (punches, both boxers and first-person) drive the velocity-buffer motion blur, so
+   * the 12-tap pass only runs while something is actually moving fast. Low keeps hit blur only.
+   */
+  private punchBlur(dt: number): void {
+    const view = this.camera.matrixWorldInverse;
+    const points: THREE.Vector3[] = [];
+    const add = (p: THREE.Vector3) => points.push(p.applyMatrix4(view));
+    if (this.opponent.root.visible) {
+      add(this.opponent.gloveWorld('left'));
+      add(this.opponent.gloveWorld('right'));
+    }
+    if (this.second.root.visible) {
+      add(this.second.gloveWorld('left'));
+      add(this.second.gloveWorld('right'));
+    }
+    if (this.gloves.visible) {
+      add(this.gloves.world.left.clone());
+      add(this.gloves.world.right.clone());
+    }
+    const prev = this.gloveTrack;
+    let speed = 0;
+    if (!this.cutFrame && prev.length === points.length && dt > 0) {
+      for (let i = 0; i < points.length; i++) speed = Math.max(speed, points[i]!.distanceTo(prev[i]!) / dt);
+    }
+    this.gloveTrack = points;
+    this.cutFrame = false;
+    // Above ~25 m/s it is a teleport (reset, replay seek), not a punch.
+    if (this.engine.info.tier === 'low' || speed < 2.8 || speed > 25) return;
+    const fx = this.engine.fx;
+    fx.blur.value = Math.max(fx.blur.value, Math.min(0.85, (speed - 2.8) * 0.16));
+    this.engine.setMotionBlur(true);
   }
 
   private updateCamera(dt: number, now: number): void {
@@ -238,6 +307,10 @@ export class World {
     this.arena.setTier(this.engine.info.tier);
     const mode = this.replaying ? (this.replayOverhead ? 'overhead' : 'replay') : this.cameraMode;
     const cut = (mode === 'replay' || mode === 'overhead' || mode === 'wide') && this.lastCameraMode !== mode;
+    if (this.lastCameraMode !== mode) {
+      this.cutFrame = true;
+      if (cut) this.engine.cut();
+    }
     this.lastCameraMode = mode;
     const desired = new THREE.Vector3();
     const look = new THREE.Vector3();

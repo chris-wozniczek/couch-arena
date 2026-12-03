@@ -2,8 +2,10 @@
  * Renderer + post-processing stack.
  *
  * WebGPU when available (three's WebGPURenderer falls back to its WebGL2 backend automatically), one TSL
- * pipeline for both: scene MRT (color, normals, velocity) → GTAO → bloom → hit motion blur → optional
- * depth of field (KO replay) → color grade + vignette + grain → AgX tone mapping → SMAA.
+ * pipeline for both: scene MRT (color, normals, velocity) → GTAO → bloom → temporal AA (Medium/High)
+ * → motion blur (fast punches, hits, replays) → optional depth of field (fight intro, KO replay)
+ * → centre-weighted auto exposure → AgX tone mapping → filmic display grade (contrast curve, split
+ * tone, vibrance, vignette, grain) → SMAA on the tiers without TAA.
  */
 import * as THREE from 'three/webgpu';
 import {
@@ -23,6 +25,8 @@ import {
   renderOutput,
   mix,
   dot,
+  max,
+  min,
   time,
   fract,
   sin,
@@ -32,6 +36,8 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { motionBlur } from 'three/addons/tsl/display/MotionBlur.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { smaa } from 'three/addons/tsl/display/SMAANode.js';
+import { traa } from 'three/addons/tsl/display/TRAANode.js';
+import { AutoExposure } from './exposure';
 
 export type QualityTier = 'ultra' | 'high' | 'medium' | 'low';
 export const TIERS: readonly QualityTier[] = ['ultra', 'high', 'medium', 'low'];
@@ -39,6 +45,11 @@ export const AUTO_TIER: QualityTier = 'medium';
 
 export function hasArenaPost(tier: QualityTier): boolean {
   return tier === 'medium' || tier === 'high';
+}
+
+/** Temporal AA (replaces SMAA) on the tiers that also run GTAO and bloom. */
+export function hasTemporalAA(tier: QualityTier): boolean {
+  return hasArenaPost(tier);
 }
 
 export function renderPixelRatio(tier: QualityTier, dpr: number, width: number, height: number): number {
@@ -68,7 +79,11 @@ export class Engine {
     saturation: uniform(1.05),
     exposure: uniform(1),
     vignette: uniform(0.35),
+    /** Display-referred S-curve strength (0 = plain AgX). */
+    contrast: uniform(0.32),
+    grain: uniform(0.018),
   };
+  exposure: AutoExposure | null = null;
   private dofOn = false;
   private blurOn = false;
   private nodes: { normal: THREE.Node; blurOut: THREE.Node; dofOut: THREE.Node } | null = null;
@@ -140,40 +155,62 @@ export class Engine {
     this.aoPass = aoPass;
 
     const color = scenePass.getTextureNode('output');
-    const vel = scenePass.getTextureNode('velocity').mul(fx.blur);
-    const blurred = motionBlur(color, vel, float(12));
+    const velocityTex = scenePass.getTextureNode('velocity');
     const glow = enhanced ? bloom(color, 0.19, 0.22, 1.5) : null;
     this.bloomPass = glow;
-    const composite = (base: THREE.Node) =>
+    const lit =
       aoPass && glow
-        ? vec4(base as THREE.Node<'vec4'>)
+        ? vec4(color)
             .mul(mix(1, aoPass.getTextureNode().sample(screenUV).r, 0.64))
             .add(glow)
-        : base;
-    const lit = composite(color);
-    const litBlurred = composite(blurred);
+        : color;
+    // TRAA jitters the camera and resolves against reprojected history (also smooths GTAO noise).
+    const aa = hasTemporalAA(this.info.tier)
+      ? traa(lit, scenePass.getTextureNode('depth'), velocityTex, camera)
+      : null;
+    // The TRAA typings omit getTextureNode(); motion blur needs a sampleable texture.
+    const resolved = aa ? (aa as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode() : lit;
+    const blurred = motionBlur(resolved, velocityTex.mul(fx.blur), float(12));
+    const dofNode = dof(blurred, scenePass.getViewZNode(), fx.focus, float(0.9), fx.dofAmount);
 
-    const dofNode = dof(litBlurred, scenePass.getViewZNode(), fx.focus, float(0.9), fx.dofAmount);
-
-    const grade = (c: THREE.Node) => {
-      const rgb = vec3(c as THREE.Node<'vec4'>).mul(fx.exposure);
-      const luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-      // Saturation, cool shadows / warm highlights split-tone.
-      let g = mix(vec3(luma), rgb, fx.saturation);
-      g = g.mul(mix(vec3(0.94, 0.98, 1.06), vec3(1.05, 1.0, 0.94), luma.clamp(0, 1)));
-      // Damage red pulse + white impact flash.
+    const exposure = new AutoExposure(scenePass.getTexture('output'));
+    this.exposure = exposure;
+    const luma = (c: THREE.Node<'vec3'>) => dot(c, vec3(0.2126, 0.7152, 0.0722));
+    // Scene-referred: exposure, damage pulse and impact flash, then AgX.
+    const sceneGrade = (c: THREE.Node) => {
+      const rgb = vec3(c as THREE.Node<'vec4'>).mul(fx.exposure.mul(exposure.value));
       const d = screenUV.distance(vec3(0.5, 0.5, 0).xy);
-      g = mix(g, g.mul(vec3(1.4, 0.35, 0.3)), d.mul(1.6).mul(fx.damage).clamp(0, 1));
+      let g = mix(rgb, rgb.mul(vec3(1.4, 0.35, 0.3)), d.mul(1.6).mul(fx.damage).clamp(0, 1));
       g = g.add(vec3(fx.flash));
-      const v = d.remap(0.35, 0.95).clamp(0, 1).mul(fx.vignette).oneMinus();
+      return renderOutput(vec4(g, 1));
+    };
+    // Display-referred film look on the tone-mapped image.
+    const displayGrade = (c: THREE.Node) => {
+      const rgb = vec3(c as THREE.Node<'vec4'>).clamp(0, 1);
+      // Filmic S-curve: deeper blacks and a soft shoulder without clipping skin highlights.
+      const s = rgb.mul(rgb).mul(rgb.mul(-2).add(3));
+      let g = mix(rgb, s, fx.contrast);
+      const l = luma(g);
+      // Split tone: teal-cool shadows, warm tungsten highlights.
+      const shadow = vec3(-0.012, 0.004, 0.02).mul(l.oneMinus().pow(3));
+      const high = vec3(0.035, 0.012, -0.03).mul(l.pow(2));
+      g = g.add(shadow).add(high);
+      // Vibrance: lift muted colours more than already saturated ones (gloves, LEDs).
+      const sat = max(g.r, max(g.g, g.b)).sub(min(g.r, min(g.g, g.b)));
+      g = mix(vec3(luma(g)), g, fx.saturation.add(sat.oneMinus().mul(0.12)));
+      const d = screenUV.distance(vec3(0.5, 0.5, 0).xy);
+      const v = d.remap(0.3, 0.95).clamp(0, 1).pow(1.6).mul(fx.vignette).oneMinus();
       const grain = fract(sin(dot(screenUV.add(fract(time)), vec3(12.9898, 78.233, 0).xy)).mul(43758.5453))
         .sub(0.5)
-        .mul(0.018);
+        .mul(fx.grain);
       return vec4(g.mul(v).add(grain), 1);
     };
 
-    const toOutput = (n: THREE.Node) => smaa(renderOutput(grade(n)));
-    this.nodes = { normal: toOutput(lit), blurOut: toOutput(litBlurred), dofOut: toOutput(dofNode) };
+    const toOutput = (n: THREE.Node) => {
+      const graded = displayGrade(sceneGrade(n));
+      return aa ? graded : smaa(graded);
+    };
+    this.nodes = { normal: toOutput(resolved), blurOut: toOutput(blurred), dofOut: toOutput(dofNode) };
     this.pipeline = pipeline;
     this.applyOutput();
     const nodes = this.nodes;
@@ -183,20 +220,27 @@ export class Engine {
       nodes.blurOut.dispose();
       nodes.dofOut.dispose();
       dofNode.dispose();
+      aa?.dispose();
       glow?.dispose();
       aoPass?.dispose();
+      exposure.dispose();
       scenePass.dispose();
     };
   }
 
-  /** Depth of field is only enabled during KO replays (switches the graph, no cost otherwise). */
+  /** Camera cut: snap exposure instead of adapting across the cut. */
+  cut(): void {
+    if (this.exposure) this.exposure.snap.value = 1;
+  }
+
+  /** Depth of field only runs for the fight intro and KO replays (switches the graph, no cost otherwise). */
   setDof(on: boolean): void {
     if (on === this.dofOn || !this.nodes) return;
     this.dofOn = on;
     this.applyOutput();
   }
 
-  /** The 12-tap motion blur only runs while a hit is actually blurring the frame. */
+  /** The 12-tap motion blur only runs while a fast punch, hit or replay is actually blurring the frame. */
   setMotionBlur(on: boolean): void {
     if (on === this.blurOn || !this.nodes) return;
     this.blurOn = on;
@@ -222,5 +266,6 @@ export class Engine {
 
   render(): void {
     this.pipeline.render();
+    this.exposure?.update(this.renderer);
   }
 }

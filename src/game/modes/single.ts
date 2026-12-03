@@ -91,6 +91,7 @@ export class SingleMode implements Mode {
     const names: [string, string] = [this.opts.playerName, this.opts.profile.name];
     this.hud = new FightHud(this.ctx.hudRoot, names, { broadcast: true });
     if (!this.demo) {
+      world.setIntro(true);
       const { rounds, roundMs } = this.match.cfg;
       this.hud.showTape(
         names,
@@ -187,6 +188,7 @@ export class SingleMode implements Mode {
           this.hud.call(`ROUND ${e.round}`);
           sound.announce(e.round === this.match.cfg.rounds ? 'Final round!' : `Round ${e.round}!`);
         } else if (e.phase === 'fight' && this.match.downFighter === null && this.match.count === 0) {
+          world.setIntro(false);
           this.hud.call('FIGHT!', true);
           sound.crowd(0.55);
         } else if (e.phase === 'knockdown') {
@@ -327,6 +329,7 @@ export class SingleMode implements Mode {
     this.stopped = true;
     this.unsub?.();
     this.hud?.destroy();
+    this.ctx.world.setIntro(false);
     this.ctx.world.headOffset.set(0, 0, 0);
   }
 }
