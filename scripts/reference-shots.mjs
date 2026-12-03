@@ -121,12 +121,13 @@ function deterministicInit() {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  // The clock starts frozen at 0 so every time-driven shader (crowd, flashes, grain) starts in the
-  // same phase; `release()` resumes real time from the frozen value for the benchmark.
+  // The clock starts frozen at 1 ms so every time-driven shader (crowd, flashes, grain) and animation
+  // starts in the same phase (non-zero: the world loop treats a zero timestamp as "first frame");
+  // `release()` resumes real time from the frozen value for the benchmark.
   const realNow = performance.now.bind(performance);
   const clock = {
     frozen: true,
-    t: 0,
+    t: 1,
     base: 0,
     realNow,
     release() {
@@ -183,7 +184,8 @@ async function renderShot({ shot }) {
   };
   // Settle the idle animation.
   for (let i = 0; i < 40; i++) step(1 / 60);
-  let frames = 24;
+  // Rendered frames per shot: long enough for temporal effects (exposure adaptation, TAA) to converge.
+  let frames = 40;
   if (shot === 'menu') {
     place(Math.sin(0.9) * 4.6, 2.2 + Math.sin(0.63) * 0.4, Math.cos(0.9) * 4.6, 42);
     look(0, 1.25, 0);
@@ -212,7 +214,7 @@ async function renderShot({ shot }) {
   }
   if (shot === 'hit' || shot === 'replay') {
     // Warm temporal history on the pre-hit frame, then land a heavy cross and render the impact.
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 36; i++) {
       step(1 / 60);
       w.engine.render();
       await raf();
