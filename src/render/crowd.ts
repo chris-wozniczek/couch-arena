@@ -441,11 +441,15 @@ export class Crowd {
     return { skin, shirt, pants, hair: mix(hair, hat, capped), hat, sleeves, shoes };
   }
 
-  /** Dim, warm stand lighting falling off up the banks (matches the arena's spill). */
+  /**
+   * Dim, warm stand lighting falling off up the banks (matches the arena's spill), plus a faint cool
+   * house-light wash on the upper rows so the back of the stands reads as people, not black.
+   */
   private shade(albedo: V3, material: THREE.MeshStandardNodeMaterial) {
-    const falloff = float(1).sub(positionWorld.y.add(1.1).div(5.8).clamp(0, 0.9));
+    const y = positionWorld.y;
+    const falloff = float(1).sub(y.add(1.1).div(5.8).clamp(0, 0.72));
     material.colorNode = albedo.mul(falloff);
-    material.emissiveNode = albedo
+    const spill = albedo
       .mul(vec3(0.42, 0.11, 0.061))
       .mul(falloff.mul(falloff))
       .mul(
@@ -453,6 +457,8 @@ export class Crowd {
           .mul(0.3)
           .add(0.7),
       );
+    const house = albedo.mul(vec3(0.075, 0.07, 0.095)).mul(smoothstep(0.8, 3.6, y));
+    material.emissiveNode = spill.add(house);
   }
 
   private bodyMaterial(bake = false): THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial {

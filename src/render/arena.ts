@@ -413,12 +413,13 @@ export class Arena {
       side: THREE.DoubleSide,
     });
     coneMat.blending = THREE.AdditiveBlending;
-    // Fade toward cone edges (fresnel on view angle) and toward the floor.
+    // Fade toward cone edges (fresnel on view angle) and toward the floor; a tight core keeps the beams
+    // from veiling the crowd behind them.
     const viewDir = cameraPosition.sub(positionWorld).normalize();
-    const edge = normalWorld.dot(viewDir).abs().pow(2.2);
+    const edge = normalWorld.dot(viewDir).abs().pow(4);
     const along = uv().y;
     coneMat.colorNode = color(0xfff1d8);
-    coneMat.opacityNode = edge.mul(along.pow(1.4)).mul(0.034);
+    coneMat.opacityNode = edge.mul(along.pow(1.4)).mul(0.03);
 
     const fixtureGeo = new THREE.CylinderGeometry(0.16, 0.22, 0.34, 24);
     const fixtureMat = new THREE.MeshStandardMaterial({ color: 0x0c0c10, metalness: 0.8, roughness: 0.4 });
