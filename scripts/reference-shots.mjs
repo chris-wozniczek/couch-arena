@@ -1,0 +1,440 @@
+#!/usr/bin/env node
+/**
+ * Reference shots + render benchmark.
+ *
+ * Renders the same benchmark shots (menu, ringside, boxer close-up, a hit, crowd, KO replay) with a
+ * frozen clock and seeded Math.random, so two builds can be compared pixel for pixel. Each tier also
+ * runs the attract-mode demo bout uncapped and records frame times, bytes downloaded and the GPU memory
+ * delta reported by nvidia-smi (when present).
+ *
+ *   npm run build && npx vite preview --port 4173 &
+ *   node scripts/reference-shots.mjs --url http://localhost:4173 --out shots/after
+ *   node scripts/reference-shots.mjs --compare shots/before shots/after --out shots/compare
+ *
+ * Flags: --tiers low,medium,high · --shots-tier high (tier the PNGs are taken at; "all" for every tier)
+ *        --webgl (force the WebGL2 backend) · --bench-seconds 10 · --headed
+ * Chrome: $CHROME_PATH, else Playwright's Chromium. On Linux + NVIDIA it is launched with ANGLE/Vulkan
+ * and WebGPU enabled; the GL renderer string is written to metrics.json so a software fallback is obvious.
+ */
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { chromium } from '@playwright/test';
+import sharp from 'sharp';
+
+function resolveChromePath() {
+  if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH;
+  const dir = '/opt/.devin/chrome/chrome';
+  if (existsSync(dir)) {
+    for (const v of readdirSync(dir).sort().reverse()) {
+      const bin = join(dir, v, 'chrome-linux64', 'chrome');
+      if (existsSync(bin)) return bin;
+    }
+  }
+  return undefined;
+}
+
+export const SHOTS = ['menu', 'ringside', 'closeup', 'hit', 'crowd', 'replay'];
+const VIEWPORT = { width: 1920, height: 1080 };
+
+function parseArgs(argv) {
+  const args = {
+    url: 'http://localhost:4173',
+    out: 'shots/current',
+    tiers: ['low', 'medium', 'high'],
+    shotsTier: 'all',
+    webgl: false,
+    benchSeconds: 10,
+    headed: Boolean(process.env.DISPLAY),
+    compare: null,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const next = () => argv[++i];
+    if (a === '--url') args.url = next();
+    else if (a === '--out') args.out = next();
+    else if (a === '--tiers') args.tiers = next().split(',');
+    else if (a === '--shots-tier') args.shotsTier = next();
+    else if (a === '--webgl') args.webgl = true;
+    else if (a === '--bench-seconds') args.benchSeconds = Number(next());
+    else if (a === '--headed') args.headed = true;
+    else if (a === '--headless') args.headed = false;
+    else if (a === '--compare') args.compare = [next(), next()];
+    else throw new Error(`Unknown flag ${a}`);
+  }
+  return args;
+}
+
+function gpuMemoryMiB() {
+  try {
+    const out = execFileSync('nvidia-smi', ['--query-gpu=memory.used', '--format=csv,noheader,nounits'], {
+      encoding: 'utf8',
+    });
+    return Number(out.trim().split('\n')[0]);
+  } catch {
+    return null;
+  }
+}
+
+const launchArgs = [
+  '--use-angle=vulkan',
+  '--enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan',
+  '--enable-unsafe-webgpu',
+  '--ignore-gpu-blocklist',
+  '--enable-gpu-rasterization',
+  '--disable-gpu-vsync',
+  '--disable-frame-rate-limit',
+  '--autoplay-policy=no-user-gesture-required',
+];
+
+async function gpuReport(browser) {
+  const page = await browser.newPage();
+  await page.goto('chrome://gpu');
+  await page.waitForTimeout(1500);
+  const text = await page.evaluate(() => {
+    const out = [];
+    const walk = (n) => {
+      if (n.shadowRoot) walk(n.shadowRoot);
+      for (const c of n.childNodes) {
+        if (c.nodeType === 3) out.push(c.textContent);
+        else walk(c);
+      }
+    };
+    walk(document.body);
+    return out.join(' ').replace(/\s+/g, ' ');
+  });
+  await page.close();
+  const grab = (re) => (text.match(re)?.[1] ?? '').trim();
+  return {
+    glRenderer: grab(/GL_RENDERER\s*:\s*(.+?)\s+GL_VERSION/),
+    webgl: grab(/\* WebGL: ([^*]+)/),
+    webgpu: grab(/\* WebGPU: ([^*]+)/),
+  };
+}
+
+/** Frozen clock + seeded Math.random, installed before any app code runs. */
+function deterministicInit() {
+  let seed = 0x2f6b1d;
+  Math.random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  // The clock starts frozen at 0 so every time-driven shader (crowd, flashes, grain) starts in the
+  // same phase; `release()` resumes real time from the frozen value for the benchmark.
+  const realNow = performance.now.bind(performance);
+  const clock = {
+    frozen: true,
+    t: 0,
+    base: 0,
+    realNow,
+    release() {
+      this.base = realNow() - this.t;
+      this.frozen = false;
+    },
+  };
+  performance.now = () => (clock.frozen ? clock.t : realNow() - clock.base);
+  window.__refClock = clock;
+}
+
+/**
+ * Runs inside the page. Poses the scene for one shot and renders `frames` frames on a fixed 60 Hz
+ * virtual clock (temporal effects converge the same way every run), presenting each frame.
+ * Only uses World/Boxer/Engine APIs that predate the visual upgrade, so it runs on old builds too.
+ */
+async function renderShot({ shot }) {
+  const w = window.couchArena.world;
+  const clock = window.__refClock;
+  const raf = () => new Promise((r) => requestAnimationFrame(() => r()));
+  w.paused = true;
+  const fx = w.engine.fx;
+  fx.blur.value = fx.flash.value = fx.damage.value = fx.dofAmount.value = 0;
+  w.engine.setDof(false);
+  w.engine.setMotionBlur(false);
+  w.gloves.visible = false;
+  w.gloves.group.visible = false;
+  const two = shot !== 'closeup' && shot !== 'menu';
+  w.setTwoBoxers(two);
+  for (const b of [w.opponent, w.second]) b.reset();
+  const cam = w.camera;
+  const look = (x, y, z) => cam.lookAt(x, y, z);
+  const place = (x, y, z, fov) => {
+    cam.position.set(x, y, z);
+    cam.fov = fov;
+    cam.updateProjectionMatrix();
+  };
+  if (two) {
+    w.opponent.root.position.set(0, 0, -0.55);
+    w.second.root.position.set(0, 0, 0.55);
+    w.opponent.lookAt(w.second.headWorld());
+    w.second.lookAt(w.opponent.headWorld());
+  } else {
+    w.opponent.root.position.set(0, 0, -0.5);
+  }
+  const excitement = { menu: 0.3, ringside: 0.5, closeup: 0.4, hit: 0.95, crowd: 0.8, replay: 0.9 }[shot];
+  w.arena.excitement.value = excitement;
+  const step = (dt) => {
+    clock.t += dt * 1000;
+    w.opponent.update(dt);
+    if (two) w.second.update(dt);
+    w.arena.update(dt, excitement);
+    w.onShotFrame?.(dt);
+  };
+  // Settle the idle animation.
+  for (let i = 0; i < 40; i++) step(1 / 60);
+  let frames = 24;
+  if (shot === 'menu') {
+    place(Math.sin(0.9) * 4.6, 2.2 + Math.sin(0.63) * 0.4, Math.cos(0.9) * 4.6, 42);
+    look(0, 1.25, 0);
+  } else if (shot === 'ringside') {
+    place(3.3, 1.5, 1.7, 40);
+    look(0, 1.3, 0);
+  } else if (shot === 'closeup') {
+    w.opponent.lookAt(new cam.position.constructor(0.25, 1.62, 0.6));
+    for (let i = 0; i < 10; i++) step(1 / 60);
+    const head = w.opponent.headWorld();
+    place(0.25, 1.62, 0.6, 30);
+    look(head.x, head.y - 0.12, head.z);
+  } else if (shot === 'hit') {
+    place(2.15, 1.55, 0.55, 38);
+    look(0, 1.45, -0.15);
+  } else if (shot === 'crowd') {
+    w.setTwoBoxers(false);
+    w.opponent.root.position.set(-1.2, 0, -1.4);
+    place(1.6, 2.2, 1.6, 52);
+    look(7.5, 1.1, 8.5);
+  } else if (shot === 'replay') {
+    const c = w.opponent.root.position;
+    place(c.x + Math.sin(0.8) * 2.1, 1.25, c.z + Math.cos(0.8) * 2.1, 38);
+    const head = w.opponent.headWorld();
+    look(head.x, head.y - 0.35, head.z);
+  }
+  if (shot === 'hit' || shot === 'replay') {
+    // Warm temporal history on the pre-hit frame, then land a heavy cross and render the impact.
+    for (let i = 0; i < 12; i++) {
+      step(1 / 60);
+      w.engine.render();
+      await raf();
+    }
+    w.opponent.hit({
+      type: 'cross',
+      hand: 'right',
+      target: 'head',
+      strength: 1,
+      blocked: false,
+      broadcast: true,
+    });
+    w.impactFx(1, false);
+    frames = shot === 'hit' ? 5 : 12;
+  }
+  if (shot === 'replay') {
+    w.engine.setDof(true);
+    fx.dofAmount.value = 0.9;
+    fx.focus.value = cam.position.distanceTo(w.opponent.headWorld());
+  }
+  for (let i = 0; i < frames; i++) {
+    step(shot === 'replay' ? 0.3 / 60 : 1 / 60);
+    if (shot === 'hit') fx.blur.value *= Math.exp(-9 / 60);
+    if (shot === 'replay') fx.focus.value = cam.position.distanceTo(w.opponent.headWorld());
+    w.engine.render();
+    await raf();
+  }
+  await raf();
+  return { tier: w.engine.info.tier, backend: w.engine.info.backend };
+}
+
+/** Runs inside the page: real-time demo bout, measuring every rAF interval. */
+async function benchDemo({ seconds }) {
+  const w = window.couchArena.world;
+  window.__refClock.release();
+  w.paused = false;
+  w.engine.setDof(false);
+  document.querySelector('[data-testid="menu-demo"]')?.click();
+  await new Promise((r) => setTimeout(r, 3000));
+  const samples = [];
+  const realNow = window.__refClock.realNow;
+  await new Promise((resolveBench) => {
+    let last = realNow();
+    const end = last + seconds * 1000;
+    const tick = () => {
+      const now = realNow();
+      samples.push(now - last);
+      last = now;
+      if (now < end) requestAnimationFrame(tick);
+      else resolveBench();
+    };
+    requestAnimationFrame(tick);
+  });
+  samples.sort((a, b) => a - b);
+  const q = (p) => samples[Math.min(samples.length - 1, Math.floor(p * samples.length))];
+  const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
+  const r = w.engine.renderer;
+  return {
+    backend: w.engine.info.backend,
+    tier: w.engine.info.tier,
+    pixels: [r.domElement.width, r.domElement.height],
+    frames: samples.length,
+    meanMs: +mean.toFixed(2),
+    p50Ms: +q(0.5).toFixed(2),
+    p95Ms: +q(0.95).toFixed(2),
+    drawCalls: r.info.render.drawCalls,
+    triangles: r.info.render.triangles,
+    textures: r.info.memory.textures,
+    geometries: r.info.memory.geometries,
+  };
+}
+
+function sumDownloads(entries) {
+  const groups = {};
+  let total = 0;
+  for (const { name, bytes } of entries) {
+    const path = new URL(name).pathname;
+    const group = path.startsWith('/models/fighters/')
+      ? 'fighters'
+      : path.startsWith('/models/')
+        ? 'models'
+        : path.startsWith('/textures/')
+          ? 'textures'
+          : path.startsWith('/env/')
+            ? 'env'
+            : path.startsWith('/mediapipe/')
+              ? 'mediapipe'
+              : 'app';
+    groups[group] = (groups[group] ?? 0) + bytes;
+    total += bytes;
+  }
+  return { total, groups };
+}
+
+async function runTier(args, tier, browserInfo) {
+  const before = gpuMemoryMiB();
+  const browser = await chromium.launch({
+    headless: !args.headed,
+    executablePath: resolveChromePath(),
+    args: [...(args.headed ? [] : ['--headless=new']), ...launchArgs],
+  });
+  const gpu = await gpuReport(browser);
+  const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
+  await context.addInitScript(deterministicInit);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  const query = `?input=synthetic&quality=${tier}${args.webgl ? '&webgl' : ''}`;
+  await page.goto(new URL(query, args.url).href);
+  await page.getByTestId('menu-fight').waitFor({ state: 'visible', timeout: 120_000 });
+  const adapter = await page.evaluate(async () => {
+    const a = navigator.gpu
+      ? await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
+      : null;
+    return a ? `${a.info.vendor}/${a.info.architecture}` : null;
+  });
+  gpu.webgpuAdapter = adapter;
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(1500);
+  const shotDir = join(args.out, tier);
+  const takeShots = args.shotsTier === 'all' || args.shotsTier === tier;
+  let info = null;
+  if (takeShots) {
+    mkdirSync(shotDir, { recursive: true });
+    for (const shot of SHOTS) {
+      // In-ring shots hide every DOM layer; the menu shot keeps the menu UI.
+      await page.evaluate((hide) => {
+        for (const el of document.querySelectorAll('#app > :not(canvas)')) {
+          el.style.visibility = hide ? 'hidden' : '';
+        }
+      }, shot !== 'menu');
+      info = await page.evaluate(renderShot, { shot });
+      await page.screenshot({ path: join(shotDir, `${shot}.png`) });
+    }
+    await page.evaluate(() => {
+      for (const el of document.querySelectorAll('#app > :not(canvas)')) el.style.visibility = '';
+    });
+  }
+  const idleGpu = gpuMemoryMiB();
+  const bench = await page.evaluate(benchDemo, { seconds: args.benchSeconds });
+  const peakGpu = gpuMemoryMiB();
+  const downloads = sumDownloads(
+    await page.evaluate(() =>
+      performance
+        .getEntriesByType('resource')
+        .map((e) => ({ name: e.name, bytes: e.encodedBodySize || e.transferSize || 0 })),
+    ),
+  );
+  await browser.close();
+  browserInfo.gpu = gpu;
+  return {
+    ...bench,
+    shots: takeShots ? info : null,
+    downloadBytes: downloads.total,
+    downloadGroups: downloads.groups,
+    gpuMemoryMiB: before === null ? null : { menu: idleGpu - before, demo: peakGpu - before },
+    errors,
+  };
+}
+
+async function compare([beforeDir, afterDir], out) {
+  mkdirSync(out, { recursive: true });
+  const label = (text, width) =>
+    Buffer.from(
+      `<svg width="${width}" height="40"><rect width="100%" height="100%" fill="#0b0c12"/>` +
+        `<text x="16" y="27" font-family="DejaVu Sans, sans-serif" font-size="20" fill="#f1f1f4">${text}</text></svg>`,
+    );
+  const metaOf = (dir) => {
+    const file = join(dir, 'metrics.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  };
+  const [mb, ma] = [metaOf(beforeDir), metaOf(afterDir)];
+  const written = [];
+  for (const tier of ['low', 'medium', 'high', 'ultra']) {
+    for (const shot of SHOTS) {
+      const a = join(beforeDir, tier, `${shot}.png`);
+      const b = join(afterDir, tier, `${shot}.png`);
+      if (!existsSync(a) || !existsSync(b)) continue;
+      const { width, height } = await sharp(a).metadata();
+      const file = join(out, `${tier}-${shot}.png`);
+      await sharp({
+        create: { width: width * 2 + 8, height: height + 40, channels: 3, background: '#0b0c12' },
+      })
+        .composite([
+          { input: label(`BEFORE ${mb.commit ?? ''} · ${tier} · ${shot}`, width), left: 0, top: 0 },
+          { input: label(`AFTER ${ma.commit ?? ''} · ${tier} · ${shot}`, width), left: width + 8, top: 0 },
+          { input: a, left: 0, top: 40 },
+          { input: b, left: width + 8, top: 40 },
+        ])
+        .png({ compressionLevel: 9 })
+        .toFile(file);
+      written.push(file);
+    }
+  }
+  console.log(written.join('\n'));
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.compare) return compare(args.compare, args.out);
+  mkdirSync(args.out, { recursive: true });
+  let commit = 'unknown';
+  try {
+    commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
+  } catch {
+    // Not a git checkout.
+  }
+  const browserInfo = {};
+  const tiers = {};
+  for (const tier of args.tiers) {
+    tiers[tier] = await runTier(args, tier, browserInfo);
+    const t = tiers[tier];
+    console.log(
+      `${tier.padEnd(6)} ${t.backend} ${t.pixels.join('x')} mean ${t.meanMs} ms p95 ${t.p95Ms} ms · ` +
+        `${(t.downloadBytes / 1e6).toFixed(1)} MB · GPU +${t.gpuMemoryMiB?.demo ?? '?'} MiB · ${t.drawCalls} draws` +
+        (t.errors.length ? ` · ${t.errors.length} errors` : ''),
+    );
+  }
+  const metrics = { commit, url: args.url, date: new Date().toISOString(), ...browserInfo, tiers };
+  writeFileSync(join(resolve(args.out), 'metrics.json'), JSON.stringify(metrics, null, 2) + '\n');
+  console.log(`GPU: ${browserInfo.gpu?.glRenderer} · WebGPU ${browserInfo.gpu?.webgpu}`);
+}
+
+await main();
