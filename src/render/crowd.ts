@@ -264,7 +264,7 @@ export class Crowd {
       const n = Math.min(max[b]!, slots.length);
       for (let a = 0; a < archetypes.length; a++) {
         const arch = archetypes[a]!;
-        const mat = this.archetypeMaterial(arch.pivots, false);
+        const mat = this.archetypeMaterial(arch, false);
         this.materials.push(mat);
         const sides: Array<{ ranks: number[]; slots: number[][] }> = Array.from({ length: 4 }, () => ({
           ranks: [],
@@ -625,9 +625,10 @@ export class Crowd {
   }
 
   private archetypeMaterial(
-    pivots: CrowdPivots,
+    archetype: CrowdArchetype,
     bake: boolean,
   ): THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial {
+    const { pivots } = archetype;
     const iPos = attribute<'vec4'>('iPos', 'vec4');
     const iMeta = attribute<'vec4'>('iMeta', 'vec4');
     const seed = iMeta.z;
@@ -664,6 +665,38 @@ export class Crowd {
     albedo = mix(albedo, c.shoes, isPart(part, SHOES));
     albedo = mix(albedo, vec3(0.035, 0.03, 0.028), isPart(part, EYES));
     albedo = mix(albedo, accent, isPart(part, ACCENT));
+    const rest = attribute<'vec3'>('position', 'vec3');
+    const qx = rest.x.sub(archetype.face.center[0]).div(archetype.face.size[0] * 0.5);
+    const qy = rest.y.sub(archetype.face.center[1]).div(archetype.face.size[1] * 0.5);
+    const qz = rest.z.sub(archetype.face.center[2]).div(archetype.face.size[2] * 0.5);
+    const face = isPart(part, SKIN).mul(smoothstep(0.16, 0.76, qz));
+    const browY = float(1).sub(smoothstep(0.014, 0.042, qy.sub(0.22).abs()));
+    const browX = float(1).sub(smoothstep(0.12, 0.28, qx.abs().sub(0.24).abs()));
+    const brows = face.mul(browY).mul(browX);
+    const eyeDx = qx.abs().sub(0.23);
+    const eyeDy = qy.sub(0.055).mul(1.8);
+    const sockets = float(1).sub(smoothstep(0.035, 0.2, eyeDx.mul(eyeDx).add(eyeDy.mul(eyeDy))));
+    const nose = float(1)
+      .sub(smoothstep(0.025, 0.14, qx.abs()))
+      .mul(float(1).sub(smoothstep(0.04, 0.3, qy.sub(0.005).abs())));
+    const mouth = float(1)
+      .sub(smoothstep(0.012, 0.04, qy.add(0.34).abs()))
+      .mul(float(1).sub(smoothstep(0.14, 0.32, qx.abs())));
+    const chin = smoothstep(0.36, 0.62, qy.negate());
+    const shadowTone = vec3(0.3, 0.19, 0.16);
+    albedo = mix(albedo, c.hair, brows.mul(0.72));
+    albedo = mix(albedo, shadowTone, face.mul(sockets).mul(0.11));
+    albedo = mix(albedo, shadowTone, face.mul(nose).mul(0.07));
+    albedo = mix(albedo, vec3(0.38, 0.13, 0.13), face.mul(mouth).mul(0.42));
+    albedo = mix(albedo, shadowTone, face.mul(chin).mul(0.1));
+    if (archetype.gender === 'male') {
+      const beard = smoothstep(0.2, 0.34, qy.negate())
+        .mul(float(1).sub(smoothstep(0.52, 0.72, qy.negate())))
+        .mul(float(1).sub(smoothstep(0.45, 0.76, qx.abs())))
+        .mul(face)
+        .mul(step(float(0.75), rand(seed, 26)));
+      albedo = mix(albedo, c.hair, beard.mul(0.13));
+    }
     this.shade(albedo.mul(0.65), m);
     return m;
   }
@@ -729,7 +762,7 @@ export class Crowd {
         g.setAttribute('iPos', new THREE.InstancedBufferAttribute(pos, 4));
         g.setAttribute('iMeta', new THREE.InstancedBufferAttribute(meta, 4));
         g.instanceCount = 2;
-        const material = this.archetypeMaterial(arch.pivots, true);
+        const material = this.archetypeMaterial(arch, true);
         const mesh = new THREE.Mesh(g, material);
         mesh.frustumCulled = false;
         scene.add(mesh);

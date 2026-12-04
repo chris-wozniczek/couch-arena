@@ -17,9 +17,13 @@ export interface CrowdPivots {
 
 export interface CrowdArchetype {
   pivots: CrowdPivots;
+  gender: 'male' | 'female';
+  face: { center: [number, number, number]; size: [number, number, number] };
   /** `[near, mid]` LOD geometries with `position`, `normal`, and `rig` (`part, limbId, limbW, lowerW`). */
   lods: [THREE.BufferGeometry, THREE.BufferGeometry];
 }
+
+const ARCHETYPE_GENDERS = ['male', 'male', 'male', 'male', 'male', 'male', 'female', 'female'] as const;
 
 /** Parses `public/models/crowd.bin` built by `scripts/build-crowd-assets.mjs`. */
 export function parseCrowdBinary(buffer: ArrayBuffer): CrowdArchetype[] {
@@ -87,7 +91,31 @@ export function parseCrowdBinary(buffer: ArrayBuffer): CrowdArchetype[] {
       g.setIndex(new THREE.BufferAttribute(idx, 1));
       lods.push(g);
     }
-    out.push({ pivots, lods: [lods[0]!, lods[1]!] });
+    const near = lods[0]!;
+    const pos = near.getAttribute('position');
+    const rig = near.getAttribute('rig');
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < pos.count; i++) {
+      if (Math.round(rig.getX(i)) !== 1 || pos.getY(i) <= pivots.shoulderY) continue;
+      for (let axis = 0; axis < 3; axis++) {
+        const value = pos.getComponent(i, axis);
+        min[axis] = Math.min(min[axis]!, value);
+        max[axis] = Math.max(max[axis]!, value);
+      }
+    }
+    if (!Number.isFinite(min[0])) {
+      min.fill(0);
+      max.fill(0.02);
+    }
+    const center = min.map((value, axis) => (value + max[axis]!) / 2) as [number, number, number];
+    const size = min.map((value, axis) => Math.max(0.01, max[axis]! - value)) as [number, number, number];
+    out.push({
+      pivots,
+      gender: ARCHETYPE_GENDERS[a] ?? 'male',
+      face: { center, size },
+      lods: [near, lods[1]!],
+    });
   }
   return out;
 }

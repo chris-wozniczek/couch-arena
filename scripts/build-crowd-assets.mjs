@@ -12,6 +12,13 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptSimplifier } from 'meshoptimizer';
 
+globalThis.ProgressEvent ??= class extends Event {
+  constructor(type, init = {}) {
+    super(type);
+    Object.assign(this, init);
+  }
+};
+
 await MeshoptSimplifier.ready;
 
 const SRC = process.argv[2] ?? '/home/ubuntu/work/quaternius';
@@ -26,7 +33,8 @@ const ARCHETYPES = [
     map: (mesh, mat) => {
       if (mat === 'Skin') return PART.SKIN;
       if (mat === 'Eye') return PART.EYES;
-      if (mat === 'Hair' || mat === 'Eyebrows') return PART.HAIR;
+      if (mat === 'Eyebrows') return PART.EYES;
+      if (mat === 'Hair') return PART.HAIR;
       if (mesh.includes('Feet')) return mat === 'White' ? PART.ACCENT : PART.SHOES;
       if (mesh.includes('Legs')) return PART.PANTS;
       return PART.SHIRT;
@@ -37,7 +45,8 @@ const ARCHETYPES = [
     map: (mesh, mat) => {
       if (mat === 'Skin' || mat === 'Skin_Darker') return PART.SKIN;
       if (mat === 'Eye') return PART.EYES;
-      if (mat === 'Hair' || mat === 'Eyebrows') return PART.HAIR;
+      if (mat === 'Eyebrows') return PART.EYES;
+      if (mat === 'Hair') return PART.HAIR;
       if (mesh.includes('Feet')) return mat === 'White' ? PART.ACCENT : PART.SHOES;
       if (mesh.includes('Legs')) return PART.PANTS;
       return PART.SHIRT;
@@ -48,10 +57,47 @@ const ARCHETYPES = [
     map: (mesh, mat) => {
       if (mat === 'Skin') return PART.SKIN;
       if (mat === 'Eye') return PART.EYES;
-      if (mat === 'Hair' || mat === 'Eyebrows') return PART.HAIR;
+      if (mat === 'Eyebrows') return PART.EYES;
+      if (mat === 'Hair') return PART.HAIR;
       if (mesh.includes('Feet')) return PART.SHOES;
       if (mesh.includes('Legs')) return PART.PANTS;
       if (mat === 'White' || mat === 'Tie') return PART.ACCENT;
+      return PART.SHIRT;
+    },
+  },
+  {
+    file: 'Adventurer.gltf',
+    map: (mesh, mat) => {
+      if (mat === 'Skin') return PART.SKIN;
+      if (mat === 'Eye' || mat === 'Eyebrows') return PART.EYES;
+      if (mat === 'Hair') return PART.HAIR;
+      if (mat === 'Gold' || mat === 'Brown2') return PART.ACCENT;
+      if (mat === 'Grey' || mat === 'Black') return PART.SHOES;
+      if (mat === 'Brown') return PART.PANTS;
+      return PART.SHIRT;
+    },
+  },
+  {
+    file: 'Farmer.gltf',
+    map: (mesh, mat) => {
+      if (mat === 'Skin') return PART.SKIN;
+      if (mat === 'Eye' || mat === 'Eyebrows') return PART.EYES;
+      if (mat === 'Beige') return PART.ACCENT;
+      if (mat === 'Red') return PART.ACCENT;
+      if (mesh.includes('Pants')) return PART.PANTS;
+      if (mat === 'Brown2') return PART.SHOES;
+      if (mat === 'Brown') return PART.SHIRT;
+      return PART.SHIRT;
+    },
+  },
+  {
+    file: 'Punk.gltf',
+    map: (mesh, mat) => {
+      if (mat === 'Skin') return PART.SKIN;
+      if (mat === 'Eye' || mat === 'Eyebrows') return PART.EYES;
+      if (mat === 'Red' || mat === 'Red_Dark') return PART.HAIR;
+      if (mat === 'Earrings' || mat === 'White') return PART.ACCENT;
+      if (mat === 'LightBlue') return PART.PANTS;
       return PART.SHIRT;
     },
   },
@@ -66,6 +112,18 @@ const ARCHETYPES = [
       return PART.SHIRT;
     },
   },
+  {
+    file: 'modular_women_Formal.glb',
+    map: (mesh, mat) => {
+      if (mat === 'Skin') return PART.SKIN;
+      if (mat === 'Brown') return PART.EYES;
+      if (mesh.includes('Feet')) return PART.SHOES;
+      if (mesh.includes('Head') && mat === 'Red') return PART.HAIR;
+      if (mesh.includes('Legs')) return PART.PANTS;
+      if (mat === 'Gold') return PART.ACCENT;
+      return PART.SHIRT;
+    },
+  },
 ];
 
 // Scale Quaternius (~1.86m) to ~1.72m and place seat/hips at y = 0.08, centred on z = 0.
@@ -73,7 +131,7 @@ const SCALE = 0.925;
 const ARM_DOWN_RAD = 1.38; // ~79° down from T-pose so arms hang naturally at the sides.
 const POS_SCALE = 4096;
 
-const LOD_TARGETS = [1350, 520]; // triangles per archetype (near, mid)
+const LOD_TARGETS = [1250, 360]; // triangles per archetype (near, mid)
 
 function boneLimbInfo(name) {
   if (/^(UpperArm|LowerArm|Hand|Index|Middle|Ring|Pinky|Thumb).*L$/.test(name)) {
@@ -104,7 +162,7 @@ function rotateBoneWorld(bone, worldQuat) {
   bone.updateMatrixWorld(true);
 }
 
-/** Weld duplicate vertices that share position, normal (quantized) and part so Meshopt can simplify cleanly. */
+/** Weld duplicate vertices that share position, normal (quantized) and part. */
 function weldAndSimplify(verts, tris, targetTris) {
   const map = new Map();
   const pos = [];
@@ -145,12 +203,44 @@ function weldAndSimplify(verts, tris, targetTris) {
     nor[i * 3 + 1] = y / l;
     nor[i * 3 + 2] = z / l;
   }
-  const indices = new Uint32Array(tris.length);
-  for (let i = 0; i < tris.length; i++) indices[i] = remap[tris[i]];
-
   const posF32 = new Float32Array(pos);
-  const targetIdx = Math.min(indices.length, targetTris * 3);
-  const [simpIdx] = MeshoptSimplifier.simplify(indices, posF32, 3, targetIdx, 0.025, ['LockBorder']);
+  const byPart = new Map();
+  for (let i = 0; i < tris.length; i += 3) {
+    const a = remap[tris[i]];
+    const b = remap[tris[i + 1]];
+    const c = remap[tris[i + 2]];
+    const part = rig[a * 4];
+    if (!byPart.has(part)) byPart.set(part, []);
+    byPart.get(part).push(a, b, c);
+  }
+
+  // Small face features collapse readily when the whole character is simplified as one surface.
+  // Keep the semantic eye/brow part intact, and spend the remaining triangle budget proportionally.
+  const eyes = byPart.get(PART.EYES) ?? [];
+  const otherParts = [...byPart.entries()].filter(([part]) => part !== PART.EYES);
+  const otherCount = otherParts.reduce((sum, [, indices]) => sum + indices.length / 3, 0);
+  const otherBudget = Math.max(0, targetTris - eyes.length / 3);
+  const simplified = [...eyes];
+  for (const [, indices] of otherParts) {
+    const triangles = indices.length / 3;
+    const partTarget = Math.min(triangles, Math.max(1, Math.floor((triangles / otherCount) * otherBudget)));
+    let partIndices = new Uint32Array(indices);
+    if (triangles > partTarget) {
+      for (let error = 0.025; ; error = Math.min(1, error * 2)) {
+        [partIndices] = MeshoptSimplifier.simplify(
+          new Uint32Array(indices),
+          posF32,
+          3,
+          partTarget * 3,
+          error,
+          [],
+        );
+        if (partIndices.length / 3 <= partTarget || error === 1) break;
+      }
+    }
+    simplified.push(...partIndices);
+  }
+  const simpIdx = new Uint32Array(simplified);
 
   // Compact only referenced vertices.
   const used = new Int32Array(vCount).fill(-1);

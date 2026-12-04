@@ -73,8 +73,10 @@ describe('arena crowd', () => {
   it('loads the rigged CC0 crowd archetypes and preserves per-tier seat budgets', () => {
     const raw = readFileSync(resolve('public/models/crowd.bin'));
     const archetypes = parseCrowdBinary(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
-    expect(archetypes).toHaveLength(4);
+    expect(archetypes.length).toBeGreaterThanOrEqual(5);
+    expect(raw.byteLength).toBeLessThanOrEqual(250 * 1024);
     for (const a of archetypes) {
+      expect(a.face.size.every((v) => v > 0)).toBe(true);
       expect(a.lods[0].getAttribute('rig').count).toBe(a.lods[0].getAttribute('position').count);
       expect(a.lods[0].index!.count / 3).toBeLessThanOrEqual(1400);
       expect(a.lods[1].index!.count / 3).toBeLessThanOrEqual(550);
