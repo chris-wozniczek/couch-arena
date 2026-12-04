@@ -99,6 +99,27 @@ export class Arena {
   private boardGridTexture?: THREE.CanvasTexture;
   private boardGlow?: THREE.PointLight;
   private tunnelHazeMaterial?: THREE.MeshBasicMaterial;
+  private readonly refereePerson: RingsidePerson = {
+    x: -1.8,
+    y: 0.42,
+    z: 0,
+    yaw: Math.PI / 2,
+    pose: 'referee',
+    archetype: 'suit',
+    role: 'referee',
+    scale: 1,
+    height: 1,
+  };
+  private refereeFighters?: readonly [THREE.Object3D, THREE.Object3D];
+  private readonly refereePosition = new THREE.Vector3(-1.8, 0.42, 0);
+  private readonly refereeFirst = new THREE.Vector3();
+  private readonly refereeSecond = new THREE.Vector3();
+  private readonly refereeAxis = new THREE.Vector3();
+  private readonly refereeCenter = new THREE.Vector3();
+  private readonly refereeNormal = new THREE.Vector3();
+  private readonly refereePositive = new THREE.Vector3();
+  private readonly refereeNegative = new THREE.Vector3();
+  private refereeYaw = Math.PI / 2;
   /** Fighter contact shadows on the canvas. */
   readonly contact = new ContactShadows(RING_FLOOR);
   private readonly lightCones: THREE.Mesh[] = [];
@@ -124,6 +145,7 @@ export class Arena {
     this.buildFloorAndScreens();
     this.buildWalkoutTunnel();
     this.buildPressRow();
+    this.ringsidePeople.push(this.refereePerson);
     this.group.add(this.floorReflections);
   }
 
@@ -155,6 +177,54 @@ export class Arena {
     pmrem.dispose();
     panel.dispose();
     for (const material of materials) material.dispose();
+  }
+
+  setRefereeFighters(first: THREE.Object3D, second: THREE.Object3D): void {
+    this.refereeFighters = [first, second];
+  }
+
+  setRefereeVisible(visible: boolean): void {
+    this.crowd.setRefereeVisible(visible);
+  }
+
+  private updateReferee(dt: number): void {
+    if (!this.refereeFighters) return;
+    const [first, second] = this.refereeFighters;
+    first.getWorldPosition(this.refereeFirst);
+    second.getWorldPosition(this.refereeSecond);
+    this.refereeAxis.set(
+      this.refereeSecond.x - this.refereeFirst.x,
+      0,
+      this.refereeSecond.z - this.refereeFirst.z,
+    );
+    if (this.refereeAxis.lengthSq() < 0.04) return;
+    this.refereeAxis.normalize();
+    this.refereeCenter.set(
+      (this.refereeFirst.x + this.refereeSecond.x) / 2,
+      RING_FLOOR + 0.42,
+      (this.refereeFirst.z + this.refereeSecond.z) / 2,
+    );
+    this.refereeNormal.set(-this.refereeAxis.z, 0, this.refereeAxis.x);
+    this.refereePositive.copy(this.refereeCenter).addScaledVector(this.refereeNormal, 1.8);
+    this.refereeNegative.copy(this.refereeCenter).addScaledVector(this.refereeNormal, -1.8);
+    const target =
+      this.refereePosition.distanceToSquared(this.refereePositive) <=
+      this.refereePosition.distanceToSquared(this.refereeNegative)
+        ? this.refereePositive
+        : this.refereeNegative;
+    const blend = 1 - Math.exp(-dt * 5);
+    this.refereePosition.lerp(target, blend);
+    const targetYaw = Math.atan2(
+      this.refereeCenter.x - this.refereePosition.x,
+      this.refereeCenter.z - this.refereePosition.z,
+    );
+    const yawDelta = Math.atan2(Math.sin(targetYaw - this.refereeYaw), Math.cos(targetYaw - this.refereeYaw));
+    this.refereeYaw += yawDelta * blend;
+    this.refereePerson.x = this.refereePosition.x;
+    this.refereePerson.y = this.refereePosition.y;
+    this.refereePerson.z = this.refereePosition.z;
+    this.refereePerson.yaw = this.refereeYaw;
+    this.crowd.updateRefereeTransform(this.refereePosition, this.refereeYaw);
   }
 
   async bakeFighterBanners(
@@ -1318,6 +1388,7 @@ export class Arena {
   update(dt: number, excitementTarget: number): void {
     this.excitement.value += (excitementTarget - this.excitement.value) * Math.min(1, dt * 1.5);
     this.crowd.update(dt);
+    this.updateReferee(dt);
     this.updateVideoBoard(dt);
     if (this.tunnelHazeMaterial) {
       this.tunnelHazeMaterial.opacity = 0.36 + Math.sin(this.boardElapsed * 0.9) * 0.04;

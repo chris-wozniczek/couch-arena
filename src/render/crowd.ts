@@ -78,6 +78,8 @@ const EYES = 5;
 const ACCENT = 6;
 const IRIS = 8;
 const PUPIL = 9;
+const TIE = 10;
+const SUIT_ARCHETYPE_INDEX = 2;
 
 // Rig pivots (rest pose: arms and legs hanging straight down, origin on the seat, facing +z).
 const SHOULDER = [0.215, 0.6] as const;
@@ -90,7 +92,7 @@ const CELL_W = 0.9;
 const CELL_H = 2.2;
 const CELL_Y0 = -0.55;
 
-export type RingsidePose = 'seated' | 'standing' | 'crouch' | 'camera';
+export type RingsidePose = 'seated' | 'standing' | 'crouch' | 'camera' | 'referee';
 
 export interface RingsidePerson {
   x: number;
@@ -98,6 +100,10 @@ export interface RingsidePerson {
   z: number;
   yaw: number;
   pose: RingsidePose;
+  archetype?: 'suit';
+  role?: 'referee';
+  scale?: number;
+  height?: number;
 }
 
 function tag(g: THREE.BufferGeometry, part: number, limb = 0, seg = 0): THREE.BufferGeometry {
@@ -240,6 +246,9 @@ export class Crowd {
   /** Per band, one mesh per archetype with all stand sides instanced together. */
   private readonly bands: CrowdBand[] = [];
   private readonly ringsideParts: CrowdBand['parts'] = [];
+  private readonly refereeParts: CrowdBand['parts'] = [];
+  private refereeVisible = true;
+  private refereeBowtie?: THREE.Mesh;
   private readonly bandSlots: number[][][];
   private archetypes: CrowdArchetype[] | null = null;
   private tier: QualityTier = 'high';
@@ -317,18 +326,30 @@ export class Crowd {
       {
         archetype: CrowdArchetype;
         pose: RingsidePose;
+        referee: boolean;
         sides: Array<{ ranks: number[]; slots: number[][] }>;
       }
     >();
     for (const [index, person] of people.slice(0, 24).entries()) {
-      const archetypeIndex = index % this.archetypes.length;
+      const archetypeIndex =
+        person.archetype === 'suit' && this.archetypes.length > SUIT_ARCHETYPE_INDEX
+          ? SUIT_ARCHETYPE_INDEX
+          : index % this.archetypes.length;
       const archetype = this.archetypes[archetypeIndex]!;
-      const key = `${archetypeIndex}:${person.pose}`;
+      const referee = person.role === 'referee';
+      if (referee) {
+        this.refereeBowtie ??= this.createRefereeBowtie();
+        this.group.add(this.refereeBowtie);
+        this.refereeBowtie.visible = this.refereeVisible;
+        this.positionRefereeBowtie(new THREE.Vector3(person.x, person.y, person.z), person.yaw);
+      }
+      const key = `${archetypeIndex}:${person.pose}:${referee ? 'referee' : ''}`;
       let group = groups.get(key);
       if (!group) {
         group = {
           archetype,
           pose: person.pose,
+          referee,
           sides: Array.from({ length: 4 }, () => ({ ranks: [], slots: [] })),
         };
         groups.set(key, group);
@@ -341,24 +362,91 @@ export class Crowd {
         person.y,
         person.z,
         person.yaw,
-        0.94 + (index % 3) * 0.03,
-        0.96 + (index % 4) * 0.025,
+        person.scale ?? 0.94 + (index % 3) * 0.03,
+        person.height ?? 0.96 + (index % 4) * 0.025,
         seed,
         0,
       ]);
     }
     for (const group of groups.values()) {
-      const material = this.archetypeMaterial(group.archetype, false, group.pose);
+      const material = this.archetypeMaterial(group.archetype, false, group.pose, group.referee);
       this.materials.push(material);
       const band: CrowdBand = { parts: [] };
       this.populateBandParts(band, -1, group.archetype.lods[0], group.sides, material);
       for (const part of band.parts) {
         part.mesh.userData.ringside = true;
         part.mesh.userData.ringsidePose = group.pose;
-        part.mesh.castShadow = group.pose === 'standing';
+        part.mesh.castShadow = group.pose === 'standing' || group.referee;
         this.ringsideParts.push(part);
+        if (group.referee) {
+          part.mesh.userData.referee = true;
+          part.mesh.frustumCulled = false;
+          part.mesh.visible = this.refereeVisible;
+          this.refereeParts.push(part);
+        }
       }
     }
+  }
+
+  setRefereeVisible(visible: boolean): void {
+    this.refereeVisible = visible;
+    for (const part of this.refereeParts) part.mesh.visible = visible;
+    if (this.refereeBowtie) this.refereeBowtie.visible = visible;
+  }
+
+  updateRefereeTransform(position: THREE.Vector3, yaw: number): void {
+    for (const part of this.refereeParts) {
+      const iPos = part.geometry.getAttribute('iPos') as THREE.InstancedBufferAttribute;
+      iPos.setXYZW(0, position.x, position.y, position.z, yaw);
+      iPos.needsUpdate = true;
+    }
+    this.positionRefereeBowtie(position, yaw);
+  }
+
+  private createRefereeBowtie(): THREE.Mesh {
+    const shape = new THREE.Shape();
+    shape.moveTo(-0.06, 0.022);
+    shape.lineTo(-0.014, 0.009);
+    shape.lineTo(0, 0.012);
+    shape.lineTo(0.014, 0.009);
+    shape.lineTo(0.06, 0.022);
+    shape.lineTo(0.052, 0);
+    shape.lineTo(0.06, -0.022);
+    shape.lineTo(0.014, -0.009);
+    shape.lineTo(0, -0.012);
+    shape.lineTo(-0.014, -0.009);
+    shape.lineTo(-0.06, -0.022);
+    shape.lineTo(-0.052, 0);
+    shape.closePath();
+    const geometry = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.008,
+      bevelEnabled: true,
+      bevelSegments: 1,
+      bevelSize: 0.001,
+      bevelThickness: 0.001,
+      steps: 1,
+    });
+    geometry.translate(0, 0, -0.004);
+    const material = new THREE.MeshStandardMaterial({
+      color: 0x101116,
+      roughness: 0.86,
+      side: THREE.DoubleSide,
+    });
+    const bowtie = new THREE.Mesh(geometry, material);
+    bowtie.castShadow = true;
+    bowtie.receiveShadow = true;
+    bowtie.frustumCulled = false;
+    return bowtie;
+  }
+
+  private positionRefereeBowtie(position: THREE.Vector3, yaw: number): void {
+    if (!this.refereeBowtie) return;
+    this.refereeBowtie.position.set(
+      position.x + Math.sin(yaw) * 0.13,
+      position.y + 1,
+      position.z + Math.cos(yaw) * 0.13,
+    );
+    this.refereeBowtie.rotation.y = yaw;
   }
 
   /** Seats are spread evenly along each row so every tier covers the same footprint. */
@@ -528,6 +616,7 @@ export class Crowd {
       standing: [0.03, 0.03, 0.2, 0.2, 0.04, 1, 0],
       crouch: [0.65, 0.65, 0.55, 0.55, 0.16, 0.3, 0.2],
       camera: [1.3, 1.3, 0.45, 0.45, -0.08, 0.22, 0.16],
+      referee: [0.05, 0.05, 0.25, 0.25, 0.03, 1, -0.07],
     }[kind]!;
     return {
       armL: float(pose[0]!),
@@ -767,6 +856,7 @@ export class Crowd {
     archetype: CrowdArchetype,
     bake: boolean,
     fixedPose?: RingsidePose,
+    referee = false,
   ): THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial {
     const { pivots } = archetype;
     const iPos = attribute<'vec4'>('iPos', 'vec4');
@@ -799,14 +889,18 @@ export class Crowd {
     const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.78 });
     m.positionNode = this.archetypeRig(pose, pivots, seed, iPos, iMeta);
     const c = this.palette(seed);
-    const accent = mix(vec3(0.68, 0.66, 0.62), c.shirt, 0.12);
-    let albedo: V3 = c.pants;
-    albedo = mix(albedo, c.shirt, isPart(part, SHIRT));
+    const jacket = referee ? vec3(0.025, 0.028, 0.034) : c.shirt;
+    const trousers = referee ? vec3(0.022, 0.024, 0.03) : c.pants;
+    const accent = referee ? vec3(0.9, 0.89, 0.84) : mix(vec3(0.68, 0.66, 0.62), c.shirt, 0.12);
+    const shoes = referee ? vec3(0.025, 0.027, 0.03) : c.shoes;
+    let albedo: V3 = trousers;
+    albedo = mix(albedo, jacket, isPart(part, SHIRT));
     albedo = mix(albedo, c.skin, isPart(part, SKIN));
     albedo = mix(albedo, c.hair, isPart(part, HAIR));
-    albedo = mix(albedo, c.shoes, isPart(part, SHOES));
+    albedo = mix(albedo, shoes, isPart(part, SHOES));
     albedo = mix(albedo, vec3(0.035, 0.03, 0.028), isPart(part, EYES));
     albedo = mix(albedo, accent, isPart(part, ACCENT));
+    albedo = mix(albedo, referee ? accent : vec3(0.018, 0.02, 0.027), isPart(part, TIE));
     const rest = attribute<'vec3'>('position', 'vec3');
     const qx = rest.x.sub(archetype.face.center[0]).div(archetype.face.size[0] * 0.5);
     const qy = rest.y.sub(archetype.face.center[1]).div(archetype.face.size[1] * 0.5);

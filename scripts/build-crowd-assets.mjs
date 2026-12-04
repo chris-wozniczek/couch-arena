@@ -35,6 +35,7 @@ const PART = {
   ACCENT: 6,
   IRIS: 8,
   PUPIL: 9,
+  TIE: 10,
 };
 
 const ARCHETYPES = [
@@ -71,7 +72,8 @@ const ARCHETYPES = [
       if (mat === 'Hair') return PART.HAIR;
       if (mesh.includes('Feet')) return PART.SHOES;
       if (mesh.includes('Legs')) return PART.PANTS;
-      if (mat === 'White' || mat === 'Tie') return PART.ACCENT;
+      if (mat === 'Tie') return PART.TIE;
+      if (mat === 'White') return PART.ACCENT;
       return PART.SHIRT;
     },
   },

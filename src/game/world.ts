@@ -125,6 +125,7 @@ export class World {
     this.opponent.setBrandingVisible(showBranding);
     this.second.setBrandingVisible(showBranding);
     this.scene.add(this.opponent.root, this.second.root);
+    this.arena.setRefereeFighters(this.opponent.root, this.second.root);
     await this.arena.bakeFighterBanners(
       this.engine.renderer,
       [
@@ -341,6 +342,7 @@ export class World {
     );
     this.arena.setTier(this.engine.info.tier);
     const mode = this.replaying ? (this.replayOverhead ? 'overhead' : 'replay') : this.cameraMode;
+    this.arena.setRefereeVisible(mode !== 'firstPerson');
     const cut = (mode === 'replay' || mode === 'overhead' || mode === 'wide') && this.lastCameraMode !== mode;
     if (this.lastCameraMode !== mode) {
       this.cutFrame = true;

@@ -176,6 +176,7 @@ export async function renderShot({ shot }) {
   w.gloves.group.visible = false;
   const two = !['closeup', 'menu', 'crowd', 'apron', 'late'].includes(shot);
   w.setTwoBoxers(two);
+  w.arena.setRefereeVisible(!['closeup', 'late'].includes(shot));
   for (const b of [w.opponent, w.second]) {
     b.reset();
     // Restart the idle clip from frame 0: otherwise its phase depends on how long the menu ran.
@@ -253,8 +254,8 @@ export async function renderShot({ shot }) {
     look(7.5, 1.1, 8.5);
   } else if (shot === 'replay') {
     const c = w.opponent.root.position;
-    place(c.x + Math.sin(0.8) * 2.1, 1.25, c.z + Math.cos(0.8) * 2.1, 38);
-    look(c.x - 0.03, 1.37, c.z + 0.09);
+    place(c.x + Math.sin(0.8) * 3.6, 2.1, c.z + Math.cos(0.8) * 3.6, 50);
+    look(0, 1.25, 0);
   } else if (shot === 'wide') {
     place(5.2, 8, 16, 55);
     look(0, 3, 0);
