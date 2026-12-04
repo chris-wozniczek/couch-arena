@@ -439,7 +439,7 @@ export class Arena {
       [-2.2, 6.0, -2.2, true],
     ];
     for (const [x, y, z, shadow] of spots) {
-      const L = new THREE.SpotLight(0xffe9cc, shadow ? 197 : 49, 16, 0.5, 0.65, 1.6);
+      const L = new THREE.SpotLight(0xfff0dc, shadow ? 172 : 46, 16, 0.5, 0.65, 1.6);
       L.position.set(x, y, z);
       L.target.position.set(x * 0.25, 0, z * 0.25);
       if (shadow) {

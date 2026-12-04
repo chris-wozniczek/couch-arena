@@ -574,7 +574,16 @@ export class Crowd {
           .mul(0.3)
           .add(0.7),
       );
-    const house = albedo.mul(vec3(0.075, 0.07, 0.095)).mul(smoothstep(0.8, 3.6, y));
+    // Modulate upper-stand house light into arena-rig pools so rows have light/shadow rhythm.
+    const pool = sin(positionWorld.x.mul(0.38))
+      .mul(cos(positionWorld.z.mul(0.38)))
+      .mul(0.55)
+      .add(0.65)
+      .clamp(0.2, 1.2);
+    const house = albedo
+      .mul(vec3(0.07, 0.068, 0.095))
+      .mul(smoothstep(0.8, 3.6, y))
+      .mul(pool);
     material.emissiveNode = spill.add(house);
   }
 

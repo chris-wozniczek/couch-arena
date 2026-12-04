@@ -80,9 +80,9 @@ export class Engine {
     saturation: uniform(1.05),
     exposure: uniform(1),
     vignette: uniform(0.35),
-    /** Display-referred S-curve strength (0 = plain AgX). */
-    contrast: uniform(0.32),
-    grain: uniform(0.018),
+    /** Scene-referred contrast strength around 0.18 mid-grey (0 = plain AgX). */
+    contrast: uniform(0.14),
+    grain: uniform(0.016),
   };
   exposure: AutoExposure | null = null;
   private dofOn = false;
@@ -157,7 +157,8 @@ export class Engine {
 
     const color = scenePass.getTextureNode('output');
     const velocityTex = scenePass.getTextureNode('velocity');
-    const glow = enhanced ? bloom(color, 0.19, 0.22, 1.5) : null;
+    // Threshold above skin/glove specular so only true HDR emitters (flashes, bulbs, lenses, LEDs) bloom.
+    const glow = enhanced ? bloom(color, 0.16, 0.26, 2.5) : null;
     this.bloomPass = glow;
     const lit =
       aoPass && glow
@@ -177,33 +178,43 @@ export class Engine {
     const exposure = new AutoExposure(scenePass.getTexture('output'));
     this.exposure = exposure;
     const luma = (c: THREE.Node<'vec3'>) => dot(c, vec3(0.2126, 0.7152, 0.0722));
-    // Scene-referred: exposure, damage pulse and impact flash, then AgX.
+    // Scene-referred: exposure, damage pulse, multiplicative impact kick, gentle contrast, then AgX.
     const sceneGrade = (c: THREE.Node) => {
       const rgb = vec3(c as THREE.Node<'vec4'>).mul(fx.exposure.mul(exposure.value));
       const d = screenUV.distance(vec3(0.5, 0.5, 0).xy);
       let g = mix(rgb, rgb.mul(vec3(1.4, 0.35, 0.3)), d.mul(1.6).mul(fx.damage).clamp(0, 1));
-      g = g.add(vec3(fx.flash));
+      // Multiplicative flash keeps the dark arena black instead of veiling the frame in grey haze.
+      g = g.mul(fx.flash.mul(4.5).add(1));
+      // Scene-referred contrast around 0.18 mid-grey preserves highlight/shadow surface micro-texture.
+      g = max(g, vec3(0)).div(0.18).pow(fx.contrast.add(1)).mul(0.18);
       return renderOutput(vec4(g, 1));
     };
     // Display-referred film look on the tone-mapped image.
     const displayGrade = (c: THREE.Node) => {
-      const rgb = vec3(c as THREE.Node<'vec4'>).clamp(0, 1);
-      // Filmic S-curve: deeper blacks and a soft shoulder without clipping skin highlights.
-      const s = rgb.mul(rgb).mul(rgb.mul(-2).add(3));
-      let g = mix(rgb, s, fx.contrast);
+      let g = vec3(c as THREE.Node<'vec4'>).clamp(0, 1);
       const l = luma(g);
-      // Split tone: teal-cool shadows, warm tungsten highlights.
-      const shadow = vec3(-0.012, 0.004, 0.02).mul(l.oneMinus().pow(3));
-      const high = vec3(0.035, 0.012, -0.03).mul(l.pow(2));
-      g = g.add(shadow).add(high);
-      // Vibrance: lift muted colours more than already saturated ones (gloves, LEDs).
+      // Subtle split tone: cool arena shadows, warm key highlights.
+      const shadow = vec3(-0.008, 0.003, 0.016).mul(l.oneMinus().pow(3));
+      const high = vec3(0.02, 0.007, -0.018).mul(l.pow(2));
+      g = g.add(shadow).add(high).clamp(0, 1);
+      // Gamut-limited vibrance: scales chroma without clipping channels or twisting skin/glove hues.
+      const gl = luma(g);
+      const delta = g.sub(vec3(gl));
       const sat = max(g.r, max(g.g, g.b)).sub(min(g.r, min(g.g, g.b)));
-      g = mix(vec3(luma(g)), g, fx.saturation.add(sat.oneMinus().mul(0.12)));
+      const target = fx.saturation.add(sat.oneMinus().mul(0.1));
+      const up = vec3(1)
+        .sub(vec3(gl))
+        .div(max(delta, vec3(1e-5)));
+      const dn = vec3(gl).div(max(delta.negate(), vec3(1e-5)));
+      const lim = min(min(min(up.x, up.y), up.z), min(min(dn.x, dn.y), dn.z));
+      g = vec3(gl).add(delta.mul(min(target, max(lim, float(1)))));
       const d = screenUV.distance(vec3(0.5, 0.5, 0).xy);
-      const v = d.remap(0.3, 0.95).clamp(0, 1).pow(1.6).mul(fx.vignette).oneMinus();
+      const v = d.remap(0.32, 0.95).clamp(0, 1).pow(1.6).mul(fx.vignette).oneMinus();
+      // Sensor grain strongest in shadows, minimal in bright skin highlights.
       const grain = fract(sin(dot(screenUV.add(fract(time)), vec3(12.9898, 78.233, 0).xy)).mul(43758.5453))
         .sub(0.5)
-        .mul(fx.grain);
+        .mul(fx.grain)
+        .mul(gl.mul(0.75).oneMinus());
       return vec4(g.mul(v).add(grain), 1);
     };
 
