@@ -229,6 +229,45 @@ export function bannerTexture(text: string, bg: string, fg: string, w = 2048, h 
   return t;
 }
 
+export function ropeSleeveTexture(base: string, ink: string): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 256;
+  const [c, ctx] = canvas(w, h);
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = ink;
+  ctx.lineWidth = 8;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 62px Arial, sans-serif';
+  for (const [x, name] of [
+    [w * 0.25, 'VOLTWAVE'],
+    [w * 0.75, 'KESTREL'],
+  ] as const) {
+    const y = h / 2;
+    ctx.beginPath();
+    ctx.arc(x - 146, y, 38, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x - 146, y, 25, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - 164, y);
+    ctx.lineTo(x - 146, y - 17);
+    ctx.lineTo(x - 128, y);
+    ctx.lineTo(x - 146, y + 17);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillText(name, x + 42, y, 305);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 16;
+  return t;
+}
+
 export function turnbuckleTexture(text: string, bg: string, fg: string): THREE.CanvasTexture {
   const w = 256;
   const h = 1024;

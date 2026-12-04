@@ -30,12 +30,20 @@ import type { QualityTier } from './engine';
 import { ArenaBounce, useTintedProbeGrid } from './bounce';
 import { ContactShadows } from './contact-shadows';
 import { Crowd, type RingsidePerson, type Stands } from './crowd';
-import { bannerTexture, matTexture, noiseNormalMap, photoTexture, turnbuckleTexture } from './textures';
+import {
+  bannerTexture,
+  matTexture,
+  noiseNormalMap,
+  photoTexture,
+  ropeSleeveTexture,
+  turnbuckleTexture,
+} from './textures';
 
 export const RING_HALF = 3.05;
 export const RING_FLOOR = 0;
 const PLATFORM_H = 1.1;
 const ROPE_HEIGHTS = [0.46, 0.77, 1.08, 1.39];
+const ROPE_RADIUS = 0.028;
 const STANDS: Stands = {
   rows: 14,
   dist: (r) => 6.2 + r * 0.9,
@@ -280,19 +288,27 @@ export class Arena {
       g.add(pad);
     });
 
-    // Ropes: slightly sagging tubes in scanned faux-leather vinyl covers, alternating colors.
-    const ropeMats = [0xb3122a, 0xf0f0f0, 0x1b3fa6, 0xf0f0f0].map(
-      (c) =>
-        new THREE.MeshPhysicalMaterial({
-          color: c,
-          roughness: 0.62,
-          roughnessMap: photoTexture('fabric_leather_02_rough', false, [36, 1]),
-          normalMap: photoTexture('fabric_leather_02_nor_gl', false, [36, 1]),
-          normalScale: new THREE.Vector2(0.7, 0.7),
-          clearcoat: 0.7,
-          clearcoatRoughness: 0.3,
-        }),
-    );
+    // Ropes: slightly sagging tubes in printed, faux-leather sleeves.
+    const ropeLength = RING_HALF * 2 * 0.985;
+    const ropeMats = [0xb3122a, 0xf0f0f0, 0x1b3fa6, 0xf0f0f0].map((c) => {
+      const map = ropeSleeveTexture(
+        `#${c.toString(16).padStart(6, '0')}`,
+        c === 0xf0f0f0 ? '#1b2436' : '#fff9ee',
+      );
+      map.repeat.set(ropeLength / 1.8, 2);
+      map.offset.y = 0.25;
+      return new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        map,
+        roughness: 0.62,
+        roughnessMap: photoTexture('fabric_leather_02_rough', false, [36, 1]),
+        normalMap: photoTexture('fabric_leather_02_nor_gl', false, [36, 1]),
+        normalScale: new THREE.Vector2(0.7, 0.7),
+        clearcoat: 0.7,
+        clearcoatRoughness: 0.3,
+      });
+    });
+    const ties: THREE.BufferGeometry[] = [];
     for (let side = 0; side < 4; side++) {
       const a = corners[side]!;
       const b = corners[(side + 1) % 4]!;
@@ -305,12 +321,42 @@ export class Arena {
           pts.push(p);
         }
         const rope = new THREE.Mesh(
-          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, 0.021, 12),
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, ROPE_RADIUS, 12),
           ropeMats[k]!,
         );
         rope.castShadow = true;
         g.add(rope);
       });
+      for (const t of [1 / 3, 2 / 3]) {
+        const center = a.clone().lerp(b, t).multiplyScalar(0.985);
+        const up = new THREE.Vector3(0, 1, 0);
+        const outward = new THREE.Vector3().crossVectors(up, b.clone().sub(a)).normalize();
+        const across = new THREE.Vector3().crossVectors(up, outward).normalize();
+        const rotation = new THREE.Quaternion().setFromRotationMatrix(
+          new THREE.Matrix4().makeBasis(across, up, outward),
+        );
+        center.addScaledVector(outward, ROPE_RADIUS + 0.002);
+        center.y = (ROPE_HEIGHTS[0]! + ROPE_HEIGHTS[3]!) / 2 - Math.sin(t * Math.PI) * 0.035;
+        const tie = new THREE.BoxGeometry(0.04, ROPE_HEIGHTS[3]! - ROPE_HEIGHTS[0]! + ROPE_RADIUS * 2, 0.012);
+        ties.push(
+          tie.applyMatrix4(new THREE.Matrix4().compose(center, rotation, new THREE.Vector3(1, 1, 1))),
+        );
+      }
+    }
+    const tieGeometry = mergeGeometries(ties, false);
+    for (const tie of ties) tie.dispose();
+    if (tieGeometry) {
+      const tieMaterial = new THREE.MeshStandardMaterial({
+        color: 0x172036,
+        roughness: 0.96,
+        roughnessMap: photoTexture('rough_linen_rough', false, [1, 5]),
+        normalMap: photoTexture('rough_linen_nor_gl', false, [1, 5]),
+        normalScale: new THREE.Vector2(0.5, 0.5),
+      });
+      const tieMesh = new THREE.Mesh(tieGeometry, tieMaterial);
+      tieMesh.castShadow = true;
+      tieMesh.receiveShadow = true;
+      g.add(tieMesh);
     }
   }
 
