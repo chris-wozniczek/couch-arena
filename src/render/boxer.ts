@@ -24,6 +24,7 @@ import {
   positionGeometry,
   positionLocal,
   positionWorld,
+  sin,
   smoothstep as tslSmoothstep,
   uniform,
   texture,
@@ -335,6 +336,7 @@ export class Boxer {
                   skinned.skeleton.bones[0]!.matrixWorld.clone().multiply(skinned.skeleton.boneInverses[0]!),
                   head,
                   pelvis,
+                  opts.fighter,
                 )
               : src.name === 'eyes'
                 ? new THREE.MeshPhysicalMaterial({
@@ -401,6 +403,7 @@ export class Boxer {
     bind: THREE.Matrix4,
     head: THREE.Vector3,
     pelvis: THREE.Vector3,
+    fighter: 0 | 1,
   ): THREE.MeshSSSNodeMaterial {
     const m = new THREE.MeshSSSNodeMaterial();
     m.name = src.name;
@@ -424,21 +427,84 @@ export class Boxer {
       .add(0.5);
     const beadNoise = mx_noise_float(p.mul(195)).mul(0.5).add(0.5);
     const beads = tslSmoothstep(0.78, 0.91, beadNoise);
-    const beadBumps = vec2(
+    const faceY = p.y.sub(head.y);
+    const torsoY = p.y.sub(pelvis.y);
+    const absX = p.x.sub(pelvis.x).abs();
+    const front = tslSmoothstep(
+      (bodySkin ? pelvis.z : head.z) + 0.04,
+      (bodySkin ? pelvis.z : head.z) + 0.11,
+      p.z,
+    );
+    const chestHair = tslSmoothstep(pelvis.y + 0.22, pelvis.y + 0.34, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y + 0.63, pelvis.y + 0.76, p.y)))
+      .mul(float(1).sub(tslSmoothstep(0.09, 0.14, absX)));
+    const bellyHair = tslSmoothstep(pelvis.y + 0.04, pelvis.y + 0.11, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y + 0.26, pelvis.y + 0.34, p.y)))
+      .mul(float(1).sub(tslSmoothstep(0.07, 0.12, absX)));
+    const forearmHair = tslSmoothstep(pelvis.y + 0.56, pelvis.y + 0.66, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y + 1.03, pelvis.y + 1.14, p.y)))
+      .mul(float(1).sub(tslSmoothstep(0.045, 0.095, absX.sub(0.26).abs())));
+    const shinHair = tslSmoothstep(pelvis.y - 0.72, pelvis.y - 0.62, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y - 0.34, pelvis.y - 0.24, p.y)))
+      .mul(float(1).sub(tslSmoothstep(0.035, 0.08, absX.sub(0.095).abs())));
+    const hairRegion = bodySkin
+      ? chestHair.add(bellyHair).add(forearmHair).add(shinHair).clamp(0, 1).mul(front)
+      : float(0);
+    const hairLines = sin(
+      p.x
+        .mul(720)
+        .add(p.z.mul(310))
+        .add(mx_noise_float(p.mul(28)).mul(3.2)),
+    )
+      .mul(0.5)
+      .add(0.5);
+    const bodyHair = tslSmoothstep(0.91, 0.98, hairLines).mul(hairRegion);
+    const shoulderBand = tslSmoothstep(pelvis.y + 0.58, pelvis.y + 0.7, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y + 0.88, pelvis.y + 0.98, p.y)))
+      .mul(tslSmoothstep(0.12, 0.18, absX))
+      .mul(float(1).sub(tslSmoothstep(0.27, 0.34, absX)));
+    const freckles = tslSmoothstep(0.91, 0.98, beadNoise)
+      .mul(shoulderBand)
+      .mul(bodySkin ? 1 : 0);
+    const forearmRegion = tslSmoothstep(pelvis.y + 0.58, pelvis.y + 0.69, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y + 1.02, pelvis.y + 1.14, p.y)))
+      .mul(float(1).sub(tslSmoothstep(0.07, 0.13, absX.sub(0.26).abs())));
+    const bicepRegion = tslSmoothstep(pelvis.y + 0.86, pelvis.y + 0.98, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y + 1.24, pelvis.y + 1.34, p.y)))
+      .mul(float(1).sub(tslSmoothstep(0.06, 0.12, absX.sub(0.2).abs())));
+    const templeRegion = tslSmoothstep(0.04, 0.07, faceY)
+      .mul(float(1).sub(tslSmoothstep(0.13, 0.17, faceY)))
+      .mul(tslSmoothstep(0.045, 0.065, p.x.sub(head.x).abs()))
+      .mul(float(1).sub(tslSmoothstep(0.11, 0.14, p.x.sub(head.x).abs())))
+      .mul(front);
+    const veinRegion = bodySkin ? forearmRegion.add(bicepRegion).clamp(0, 1) : templeRegion;
+    const veinWave = sin(
+      p.y
+        .mul(72)
+        .add(sin(p.x.mul(27)).mul(2.2))
+        .add(sin(p.z.mul(33)).mul(1.4)),
+    )
+      .mul(0.5)
+      .add(0.5);
+    const veins = tslSmoothstep(0.92, 0.985, veinWave).mul(veinRegion).mul(this.sweat.mul(0.62).add(0.22));
+    const scalpRegion = float(fighter === 0 ? 1 : 0).mul(tslSmoothstep(0.075, 0.14, faceY));
+    const scalpStubble = tslSmoothstep(0.84, 0.96, beadNoise).mul(scalpRegion);
+    const bumpNoise = vec2(
       mx_noise_float(p.mul(195).add(vec3(4.7, 1.3, 2.9))).sub(0.5),
       mx_noise_float(p.mul(195).add(vec3(1.8, 6.2, 3.7))).sub(0.5),
-    )
-      .mul(beads)
-      .mul(this.sweat)
-      .mul(0.14);
+    );
+    const beadBumps = bumpNoise.mul(beads).mul(this.sweat).mul(0.14);
+    const detailBumps = bumpNoise.mul(
+      hairRegion.mul(0.026).add(scalpStubble.mul(0.034)).add(veins.mul(0.03)),
+    );
     if (src.normalMap) {
       const baked = texture(src.normalMap).rgb;
-      const pores = texture(poreMap!, uv().mul(bodySkin ? 27 : 14))
+      const pores = texture(poreMap!, uv().mul(bodySkin ? 32 : 21))
         .rg.sub(0.5)
-        .mul(0.22);
+        .mul(bodySkin ? 0.24 : 0.28);
       const scale = bodySkin ? 1.14 : 0.94;
       m.normalNode = normalMap(
-        vec3(baked.rg.add(pores).add(beadBumps).clamp(0, 1), baked.b),
+        vec3(baked.rg.add(pores).add(beadBumps).add(detailBumps).clamp(0, 1), baked.b),
         vec2(src.normalScale.x * scale, src.normalScale.y * scale),
       );
     }
@@ -467,17 +533,10 @@ export class Boxer {
       purple = purple.add(purpleSite);
       if (!body && (k.startsWith('eye') || k.startsWith('cheek'))) swelling = swelling.add(purpleSite);
     }
-    const faceY = p.y.sub(head.y);
-    const torsoY = p.y.sub(pelvis.y);
     const streakNoise = mx_noise_float(vec3(p.x.mul(86), p.y.mul(1.6), p.z.mul(86)))
       .mul(0.5)
       .add(0.5);
     const streaks = tslSmoothstep(0.68, 0.83, streakNoise);
-    const front = tslSmoothstep(
-      (bodySkin ? pelvis.z : head.z) + 0.04,
-      (bodySkin ? pelvis.z : head.z) + 0.11,
-      p.z,
-    );
     const faceRuns = streaks
       .mul(tslSmoothstep(0.015, 0.075, faceY))
       .mul(float(1).sub(tslSmoothstep(0.15, 0.23, faceY)))
@@ -494,7 +553,11 @@ export class Boxer {
     const tone = mx_noise_float(p.mul(16)).mul(0.5).add(0.5);
     const skin = base
       .mul(mix(vec3(0.88, 0.91, 0.75), vec3(0.96, 0.99, 0.84), tone))
-      .mul(float(1).sub(this.sweat.mul(wet.mul(0.035).add(sweatRuns.mul(0.12))).clamp(0, 0.18)));
+      .mul(float(1).sub(this.sweat.mul(wet.mul(0.035).add(sweatRuns.mul(0.12))).clamp(0, 0.18)))
+      .mul(mix(vec3(1), vec3(fighter === 0 ? 0.91 : 0.83), bodyHair.mul(0.65)))
+      .mul(mix(vec3(1), vec3(0.88, 0.72, 0.66), freckles.mul(0.24)))
+      .mul(mix(vec3(1), vec3(0.88, 0.98, 0.92), veins.mul(0.18)))
+      .mul(mix(vec3(1), vec3(0.84, 0.8, 0.76), scalpStubble.mul(0.16)));
     const red = mix(skin, skin.mul(vec3(1.05, 0.55, 0.5)), redness.clamp(0, 1).mul(0.75));
     const bruised = mix(red, skin.mul(vec3(0.58, 0.36, 0.5)), purple.clamp(0, 1).mul(0.86));
     m.colorNode = bruised;
@@ -517,6 +580,11 @@ export class Boxer {
       .add(0.62)
       .sub(this.sweat.mul(0.04))
       .sub(beads.mul(this.sweat).mul(0.16))
+      .add(bodyHair.mul(0.08))
+      .add(freckles.mul(0.04))
+      .add(veins.mul(0.025))
+      .add(scalpStubble.mul(0.07))
+      .add(wet.sub(0.5).mul(0.016))
       .clamp(0.35, 0.85);
     m.specularIntensityNode = float(0.16)
       .add(wet.mul(0.08))
