@@ -30,7 +30,7 @@ import type { QualityTier } from './engine';
 import { ArenaBounce, useTintedProbeGrid } from './bounce';
 import { ContactShadows } from './contact-shadows';
 import { Crowd, type RingsidePerson, type Stands } from './crowd';
-import { bannerTexture, matTexture, photoTexture, turnbuckleTexture } from './textures';
+import { bannerTexture, matTexture, noiseNormalMap, photoTexture, turnbuckleTexture } from './textures';
 
 export const RING_HALF = 3.05;
 export const RING_FLOOR = 0;
@@ -333,10 +333,110 @@ export class Arena {
     });
     const cap = new THREE.MeshStandardMaterial({ color: 0x242b33, roughness: 0.42 });
     const towel = new THREE.MeshStandardMaterial({
-      color: 0xe7e4dc,
-      roughness: 0.98,
+      color: 0xe1ddd1,
+      roughness: 0.95,
+      normalMap: noiseNormalMap(64, 20, 1.2, 41),
+      normalScale: new THREE.Vector2(0.08, 0.08),
+      vertexColors: true,
       side: THREE.DoubleSide,
     });
+    const towelProfile = [
+      [-0.09, -0.45],
+      [-0.09, -0.35],
+      [-0.085, -0.22],
+      [-0.07, -0.08],
+      [-0.05, -0.025],
+      [-0.025, 0.025],
+      [0, 0.045],
+      [0.025, 0.025],
+      [0.05, -0.025],
+      [0.07, -0.08],
+      [0.085, -0.22],
+      [0.09, -0.35],
+      [0.09, -0.45],
+    ] as const;
+    const foldedTowel = (
+      anchor: THREE.Vector3,
+      outward: THREE.Vector3,
+      tangent: THREE.Vector3,
+      seed: number,
+    ) => {
+      const width = 0.35;
+      const widthSegments = 12;
+      const rows = towelProfile.length;
+      const rowSize = widthSegments + 1;
+      const layerSize = rows * rowSize;
+      const thickness = 0.012;
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const colors: number[] = [];
+      const indices: number[] = [];
+      for (let layer = 0; layer < 2; layer++) {
+        const side = layer === 0 ? -1 : 1;
+        for (let row = 0; row < rows; row++) {
+          const [offset, height] = towelProfile[row]!;
+          const before = towelProfile[Math.max(0, row - 1)]!;
+          const after = towelProfile[Math.min(rows - 1, row + 1)]!;
+          const dx = after[0] - before[0];
+          const dy = after[1] - before[1];
+          const length = Math.hypot(dx, dy) || 1;
+          const normalX = -dy / length;
+          const normalY = dx / length;
+          for (let column = 0; column <= widthSegments; column++) {
+            const u = column / widthSegments;
+            const along = (u - 0.5) * width;
+            const wave =
+              Math.sin(u * Math.PI * 2 + row * 0.42 + seed) * Math.sin((row / (rows - 1)) * Math.PI) * 0.006;
+            const point = anchor
+              .clone()
+              .addScaledVector(outward, offset + normalX * side * thickness * 0.5)
+              .addScaledVector(tangent, along)
+              .add(new THREE.Vector3(0, height + normalY * side * thickness * 0.5 + wave, 0));
+            positions.push(point.x, point.y, point.z);
+            uvs.push(u, row / (rows - 1));
+            const noise = Math.sin((row + 1) * 127.1 + (column + 1) * 311.7 + seed * 74.7) * 43758.5453;
+            const shade = 0.97 + (noise - Math.floor(noise)) * 0.06;
+            colors.push(shade, shade * 1.005, shade * 0.985);
+          }
+        }
+        const base = layer * layerSize;
+        for (let row = 0; row < rows - 1; row++) {
+          for (let column = 0; column < widthSegments; column++) {
+            const a = base + row * rowSize + column;
+            const b = a + 1;
+            const c = a + rowSize;
+            const d = c + 1;
+            if (layer === 0) indices.push(a, c, b, b, c, d);
+            else indices.push(a, b, c, b, d, c);
+          }
+        }
+      }
+      const addSide = (a: number, b: number, c: number, d: number) => indices.push(a, b, c, b, d, c);
+      for (let column = 0; column < widthSegments; column++) {
+        const a = column;
+        const b = column + 1;
+        const c = layerSize + a;
+        const d = layerSize + b;
+        addSide(a, b, c, d);
+        const tail = (rows - 1) * rowSize;
+        addSide(tail + a, tail + b, layerSize + tail + a, layerSize + tail + b);
+      }
+      for (let row = 0; row < rows - 1; row++) {
+        const a = row * rowSize;
+        const b = a + rowSize;
+        addSide(a, b, layerSize + a, layerSize + b);
+        const edge = a + widthSegments;
+        const nextEdge = b + widthSegments;
+        addSide(edge, nextEdge, layerSize + edge, layerSize + nextEdge);
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      return geometry;
+    };
     const merged = new Map<THREE.Material, THREE.BufferGeometry[]>();
     const add = (material: THREE.Material, geometry: THREE.BufferGeometry) => {
       const parts = merged.get(material) ?? [];
@@ -458,23 +558,11 @@ export class Arena {
       });
 
       const anchorX = sign * RING_HALF * 0.985;
-      const anchorZ = sign * RING_HALF * 0.985;
-      const cloth = new THREE.BufferGeometry();
-      const vertices: number[] = [];
-      for (const out of [0.23, 0, -0.23]) {
-        const point = new THREE.Vector3(
-          anchorX,
-          out === 0 ? ROPE_HEIGHTS[3]! : ROPE_HEIGHTS[3]! - 0.25,
-          anchorZ,
-        ).addScaledVector(radial, out);
-        for (const width of [-0.2, 0.2]) {
-          vertices.push(point.x + tangent.x * width, point.y, point.z + tangent.z * width);
-        }
-      }
-      cloth.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-      cloth.setIndex([0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5]);
-      cloth.computeVertexNormals();
-      add(towel, cloth);
+      const towelAnchor = new THREE.Vector3(anchorX, ROPE_HEIGHTS[3]!, sign * (RING_HALF * 0.985 - 0.34));
+      add(
+        towel,
+        foldedTowel(towelAnchor, new THREE.Vector3(sign, 0, 0), new THREE.Vector3(0, 0, 1), cornerIndex + 1),
+      );
     }
     for (const [material, parts] of merged) {
       const geometry = mergeGeometries(parts, false);
