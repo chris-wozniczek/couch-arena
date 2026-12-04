@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three/webgpu';
 import { CROWD_COUNTS, Crowd, cpuRand, personGeometry } from '../../src/render/crowd';
+import { parseCrowdBinary } from '../../src/render/crowd-assets';
 import { TIERS } from '../../src/render/engine';
 
 const stands = { rows: 14, dist: (r: number) => 6.2 + r * 0.9, seat: (r: number) => -0.65 + r * 0.42 };
@@ -65,5 +68,23 @@ describe('arena crowd', () => {
     expect(Math.max(...h)).toBeLessThan(1);
     expect(h.filter((v) => v < 0.12).length).toBeGreaterThan(100);
     expect(h.filter((v) => v >= 0.85).length).toBeGreaterThan(150);
+  });
+
+  it('loads the rigged CC0 crowd archetypes and preserves per-tier seat budgets', () => {
+    const raw = readFileSync(resolve('public/models/crowd.bin'));
+    const archetypes = parseCrowdBinary(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+    expect(archetypes).toHaveLength(4);
+    for (const a of archetypes) {
+      expect(a.lods[0].getAttribute('rig').count).toBe(a.lods[0].getAttribute('position').count);
+      expect(a.lods[0].index!.count / 3).toBeLessThanOrEqual(1400);
+      expect(a.lods[1].index!.count / 3).toBeLessThanOrEqual(550);
+    }
+    const crowd = new Crowd(new THREE.Group(), stands, new THREE.UniformNode(0.3) as never);
+    crowd.useArchetypes(archetypes);
+    crowd.setTier('low');
+    const meshes = crowd.group.children as THREE.Mesh<THREE.InstancedBufferGeometry>[];
+    const drawn = (i: number) =>
+      meshes.filter((m) => m.userData.crowdBand === i).reduce((n, m) => n + m.geometry.instanceCount, 0);
+    expect([0, 1, 2].map(drawn)).toEqual([...CROWD_COUNTS.low]);
   });
 });

@@ -31,6 +31,7 @@ import {
   vec4,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { CrowdArchetype, CrowdPivots } from './crowd-assets';
 import type { QualityTier } from './engine';
 
 type V3 = THREE.Node<'vec3'>;
@@ -59,7 +60,7 @@ const BANDS: readonly (readonly [number, number])[] = [
   [8, 14],
 ];
 
-// Part ids written into the `part` attribute.
+// Part ids written into the `part` attribute (and `rig.x` for loaded CC0 archetypes).
 const SHIRT = 0;
 const SKIN = 1;
 const PANTS = 2;
@@ -68,6 +69,9 @@ const SHOES = 4;
 const LONG_HAIR = 5;
 const BRIM = 6;
 const FOREARM = 7;
+// Archetype-specific parts (in `crowd.bin`, replacing procedural hair/brim/forearm slots).
+const EYES = 5;
+const ACCENT = 6;
 
 // Rig pivots (rest pose: arms and legs hanging straight down, origin on the seat, facing +z).
 const SHOULDER = [0.215, 0.6] as const;
@@ -217,8 +221,10 @@ export class Crowd {
   readonly materials: THREE.NodeMaterial[] = [];
   private readonly hitAt = uniform(-100);
   private readonly hitStrength = uniform(0);
-  /** Per band, one mesh per stand side so the frustum culls the stands behind the camera. */
+  /** Per band, one mesh per (archetype × stand side) so the frustum culls the stands behind the camera. */
   private readonly bands: CrowdBand[] = [];
+  private readonly bandSlots: number[][][];
+  private archetypes: CrowdArchetype[] | null = null;
   private atlas: THREE.RenderTarget | null = null;
   private readonly atlasNode = texture(new THREE.Texture());
 
@@ -227,13 +233,52 @@ export class Crowd {
     private readonly stands: Stands,
     private readonly excitement: THREE.UniformNode<'float', number>,
   ) {
-    const slots = BANDS.map(([from, to]) => this.slots(from, to));
+    this.bandSlots = BANDS.map(([from, to]) => this.slots(from, to));
     const max = CROWD_COUNTS.high;
-    this.addBand(personGeometry(true), slots[0]!, max[0], this.bodyMaterial());
-    this.addBand(personGeometry(false), slots[1]!, max[1], this.bodyMaterial());
+    this.addBand(personGeometry(true), this.bandSlots[0]!, max[0], this.bodyMaterial());
+    this.addBand(personGeometry(false), this.bandSlots[1]!, max[1], this.bodyMaterial());
     const quad = new THREE.PlaneGeometry(CELL_W, CELL_H).translate(0, CELL_Y0 + CELL_H / 2, 0);
-    this.addBand(quad, slots[2]!, max[2], this.impostorMaterial());
+    this.addBand(quad, this.bandSlots[2]!, max[2], this.impostorMaterial());
     this.setBandVisible(2, false);
+  }
+
+  /**
+   * Replaces the procedural fallback bands (near & mid 3D crowd) with rigged CC0 human archetypes.
+   * Call before `setTier`, `bakeImpostors` and `bakeBounceLight`.
+   */
+  useArchetypes(archetypes: CrowdArchetype[]): void {
+    if (!archetypes.length) return;
+    this.archetypes = archetypes;
+    const max = CROWD_COUNTS.high;
+    for (let b = 0; b < 2; b++) {
+      const old = this.bands[b]!;
+      for (const part of old.parts) {
+        this.group.remove(part.mesh);
+        part.geometry.dispose();
+        const mat = part.mesh.material as THREE.NodeMaterial;
+        const idx = this.materials.indexOf(mat);
+        if (idx >= 0) this.materials.splice(idx, 1);
+      }
+      old.parts.length = 0;
+      const slots = this.bandSlots[b]!;
+      const n = Math.min(max[b]!, slots.length);
+      for (let a = 0; a < archetypes.length; a++) {
+        const arch = archetypes[a]!;
+        const mat = this.archetypeMaterial(arch.pivots, false);
+        this.materials.push(mat);
+        const sides: Array<{ ranks: number[]; slots: number[][] }> = Array.from({ length: 4 }, () => ({
+          ranks: [],
+          slots: [],
+        }));
+        for (let i = a; i < n; i += archetypes.length) {
+          const [x, , z] = slots[i]!;
+          const side = Math.abs(z!) >= Math.abs(x!) ? (z! > 0 ? 0 : 2) : x! > 0 ? 1 : 3;
+          sides[side]!.ranks.push(i);
+          sides[side]!.slots.push(slots[i]!);
+        }
+        this.populateBandParts(old, b, arch.lods[b]!, sides, mat);
+      }
+    }
   }
 
   /** Every seat in rows [from, to), shuffled so lower tiers thin the crowd evenly. */
@@ -285,8 +330,20 @@ export class Crowd {
       sides[side]!.slots.push(slots[i]!);
     }
     const band: CrowdBand = { parts: [] };
+    this.populateBandParts(band, this.bands.length, base, sides, material);
+    this.bands.push(band);
+  }
+
+  private populateBandParts(
+    band: CrowdBand,
+    bandIndex: number,
+    base: THREE.BufferGeometry,
+    sides: Array<{ ranks: number[]; slots: number[][] }>,
+    material: THREE.NodeMaterial,
+  ): void {
     for (const side of sides) {
       const k = side.slots.length;
+      if (k === 0) continue;
       const g = new THREE.InstancedBufferGeometry();
       g.index = base.index;
       for (const [name, attr] of Object.entries(base.attributes)) g.setAttribute(name, attr);
@@ -308,11 +365,10 @@ export class Crowd {
       g.setAttribute('iMeta', new THREE.InstancedBufferAttribute(meta, 4));
       g.instanceCount = k;
       const mesh = new THREE.Mesh(g, material);
-      mesh.userData.crowdBand = this.bands.length;
+      mesh.userData.crowdBand = bandIndex;
       band.parts.push({ mesh, geometry: g, ranks: side.ranks });
       this.group.add(mesh);
     }
-    this.bands.push(band);
   }
 
   private setBandVisible(index: number, visible: boolean): void {
@@ -418,6 +474,67 @@ export class Crowd {
     })();
   }
 
+  /** Smoothly bends a rigged CC0 archetype using its authored limb weights and skeleton pivots. */
+  private archetypeRig(
+    pose: Pose,
+    pivots: CrowdPivots,
+    seed: F,
+    iPos: THREE.Node<'vec4'>,
+    iMeta: THREE.Node<'vec4'>,
+  ) {
+    return Fn(() => {
+      const p0 = attribute<'vec3'>('position', 'vec3');
+      const n0 = attribute<'vec3'>('normal', 'vec3');
+      const rig = attribute<'vec4'>('rig', 'vec4');
+      const id = rig.y;
+      const limbW = rig.z;
+      const lowerW = rig.w;
+      const isArm = step(0.5, id).mul(step(id, 2.5));
+      const isLeg = step(2.5, id);
+      // In the Quaternius rest pose (facing +Z), anatomical Left (id 1/3) is +X and Right (id 2/4) is -X.
+      const side = mix(float(1.5).sub(id), float(3.5).sub(id), isLeg).mul(2);
+      const right = step(1.5, id).mul(step(id, 2.5));
+
+      let p: V3 = p0;
+      let n: V3 = n0;
+
+      const arm = mix(pose.armL, pose.armR, right);
+      const elbow = mix(pose.elbowL, pose.elbowR, right);
+      const legSwing = mix(float(1.45), float(0.06), pose.stand);
+      const knee = mix(float(-1.45), float(-0.08), pose.stand);
+      const bend = lowerW.mul(isArm.mul(elbow).add(isLeg.mul(knee)));
+      const joint = vec3(
+        side.mul(mix(float(pivots.elbowX), float(pivots.kneeX), isLeg)),
+        mix(float(pivots.elbowY), float(pivots.kneeY), isLeg),
+        0,
+      );
+      p = rotX(p.sub(joint), bend).add(joint);
+      n = rotX(n, bend);
+
+      const swing = limbW.mul(isArm.mul(arm).add(isLeg.mul(legSwing)));
+      const spread = limbW.mul(isArm.mul(pose.spread));
+      const root = vec3(
+        side.mul(mix(float(pivots.shoulderX), float(pivots.hipX), isLeg)),
+        mix(float(pivots.shoulderY), float(pivots.hipY), isLeg),
+        0,
+      );
+      p = rotX(rotZ(p.sub(root), spread, side), swing).add(root);
+      n = rotX(rotZ(n, spread, side), swing);
+
+      const lean = isLeg.oneMinus().mul(pose.lean);
+      const hips = vec3(0, float(pivots.hipY), 0);
+      p = rotX(p.sub(hips), lean).add(hips);
+      n = rotX(n, lean);
+      p = p.add(vec3(0, pose.stand.mul(0.38).add(pose.bob), pose.stand.mul(-0.06)));
+
+      const build = mix(float(0.92), float(1.1), rand(seed, 7));
+      p = p.mul(vec3(iMeta.x.mul(build), iMeta.x.mul(iMeta.y), iMeta.x));
+      p = rotY(p, iPos.w).add(iPos.xyz);
+      normalLocal.assign(rotY(n, iPos.w));
+      return p;
+    })();
+  }
+
   private palette(seed: F) {
     const skin = mix(
       mix(vec3(0.76, 0.54, 0.42), vec3(0.5, 0.32, 0.21), rand(seed, 10).mul(2).min(1)),
@@ -498,6 +615,50 @@ export class Crowd {
     return m;
   }
 
+  private archetypeMaterial(
+    pivots: CrowdPivots,
+    bake: boolean,
+  ): THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial {
+    const iPos = attribute<'vec4'>('iPos', 'vec4');
+    const iMeta = attribute<'vec4'>('iMeta', 'vec4');
+    const seed = iMeta.z;
+    const react = bake ? iMeta.w : this.reaction(seed, iMeta.w);
+    const pose = bake
+      ? this.pose(seed, react, float(0), float(0))
+      : this.pose(seed, react, this.clock, this.excitement);
+    const part = attribute<'vec4'>('rig', 'vec4').x;
+    if (bake) {
+      // Impostor masks: R lit shade (with eye/hair contrast), G shirt, B skin, A coverage.
+      const m = new THREE.MeshBasicNodeMaterial();
+      m.positionNode = this.archetypeRig(pose, pivots, seed, iPos, iMeta);
+      const key = normalWorld.dot(vec3(0.2, 0.82, 0.55).normalize()).max(0);
+      const rim = normalWorld
+        .dot(vec3(-0.3, 0.5, -0.7).normalize())
+        .max(0)
+        .mul(0.25);
+      const eyeDark = isPart(part, EYES).mul(0.8).oneMinus();
+      const accentLift = isPart(part, ACCENT).mul(0.25).add(1);
+      const shade = key.mul(0.72).add(rim).add(0.24).mul(eyeDark).mul(accentLift).clamp(0, 1);
+      const shirt = isPart(part, SHIRT).add(isPart(part, ACCENT).mul(0.45));
+      const skin = isPart(part, SKIN);
+      m.colorNode = vec4(shade, shirt, skin, 1);
+      return m;
+    }
+    const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.78 });
+    m.positionNode = this.archetypeRig(pose, pivots, seed, iPos, iMeta);
+    const c = this.palette(seed);
+    const accent = mix(vec3(0.86, 0.85, 0.82), c.shirt, 0.14);
+    let albedo: V3 = c.pants;
+    albedo = mix(albedo, c.shirt, isPart(part, SHIRT));
+    albedo = mix(albedo, c.skin, isPart(part, SKIN));
+    albedo = mix(albedo, c.hair, isPart(part, HAIR));
+    albedo = mix(albedo, c.shoes, isPart(part, SHOES));
+    albedo = mix(albedo, vec3(0.035, 0.03, 0.028), isPart(part, EYES));
+    albedo = mix(albedo, accent, isPart(part, ACCENT));
+    this.shade(albedo.mul(0.65), m);
+    return m;
+  }
+
   private impostorMaterial(): THREE.MeshStandardNodeMaterial {
     const iPos = attribute<'vec4'>('iPos', 'vec4');
     const iMeta = attribute<'vec4'>('iMeta', 'vec4');
@@ -530,11 +691,12 @@ export class Crowd {
   }
 
   /**
-   * Renders the impostor atlas from the middle-LOD rig: four builds/hair styles in a row, seated in
-   * the bottom row and standing with arms raised in the top row.
+   * Renders the impostor atlas from the middle-LOD rig (all four CC0 archetypes when loaded, or the
+   * procedural fallback): four variants in a row, seated in the bottom row and standing/cheering in
+   * the top row.
    */
   bakeImpostors(renderer: THREE.WebGPURenderer, tier: QualityTier): void {
-    const cellPx = tier === 'low' ? 40 : tier === 'medium' ? 56 : 72;
+    const cellPx = tier === 'low' ? 48 : tier === 'medium' ? 68 : 96;
     const w = cellPx * ATLAS_COLS;
     const h = Math.round(((cellPx * CELL_H) / CELL_W) * 2);
     this.atlas?.dispose();
@@ -543,28 +705,49 @@ export class Crowd {
       minFilter: THREE.LinearMipmapLinearFilter,
       magFilter: THREE.LinearFilter,
     });
-    const base = personGeometry(false);
-    const g = new THREE.InstancedBufferGeometry();
-    g.index = base.index;
-    for (const [name, attr] of Object.entries(base.attributes)) g.setAttribute(name, attr);
-    const pos: number[] = [];
-    const meta: number[] = [];
-    // Seeds chosen to cover the hair styles (bald, short, long, cap) and builds.
-    const seeds = this.seedsForStyles();
-    for (let row = 0; row < 2; row++) {
-      for (let col = 0; col < ATLAS_COLS; col++) {
-        pos.push((col + 0.5) * CELL_W, row * CELL_H, 0, 0);
-        meta.push(1, 1, seeds[col]!, row);
-      }
-    }
-    g.setAttribute('iPos', new THREE.InstancedBufferAttribute(new Float32Array(pos), 4));
-    g.setAttribute('iMeta', new THREE.InstancedBufferAttribute(new Float32Array(meta), 4));
-    g.instanceCount = ATLAS_COLS * 2;
-    const material = this.bodyMaterial(true);
-    const mesh = new THREE.Mesh(g, material);
-    mesh.frustumCulled = false;
     const scene = new THREE.Scene();
-    scene.add(mesh);
+    const disposables: Array<{ dispose(): void }> = [];
+    const seeds = this.seedsForStyles();
+    if (this.archetypes && this.archetypes.length >= ATLAS_COLS) {
+      for (let col = 0; col < ATLAS_COLS; col++) {
+        const arch = this.archetypes[col]!;
+        const base = arch.lods[1];
+        const g = new THREE.InstancedBufferGeometry();
+        g.index = base.index;
+        for (const [name, attr] of Object.entries(base.attributes)) g.setAttribute(name, attr);
+        const pos = new Float32Array([(col + 0.5) * CELL_W, 0, 0, 0, (col + 0.5) * CELL_W, CELL_H, 0, 0]);
+        const meta = new Float32Array([1, 1, seeds[col]!, 0, 1, 1, seeds[col]!, 1]);
+        g.setAttribute('iPos', new THREE.InstancedBufferAttribute(pos, 4));
+        g.setAttribute('iMeta', new THREE.InstancedBufferAttribute(meta, 4));
+        g.instanceCount = 2;
+        const material = this.archetypeMaterial(arch.pivots, true);
+        const mesh = new THREE.Mesh(g, material);
+        mesh.frustumCulled = false;
+        scene.add(mesh);
+        disposables.push(g, material);
+      }
+    } else {
+      const base = personGeometry(false);
+      const g = new THREE.InstancedBufferGeometry();
+      g.index = base.index;
+      for (const [name, attr] of Object.entries(base.attributes)) g.setAttribute(name, attr);
+      const pos: number[] = [];
+      const meta: number[] = [];
+      for (let row = 0; row < 2; row++) {
+        for (let col = 0; col < ATLAS_COLS; col++) {
+          pos.push((col + 0.5) * CELL_W, row * CELL_H, 0, 0);
+          meta.push(1, 1, seeds[col]!, row);
+        }
+      }
+      g.setAttribute('iPos', new THREE.InstancedBufferAttribute(new Float32Array(pos), 4));
+      g.setAttribute('iMeta', new THREE.InstancedBufferAttribute(new Float32Array(meta), 4));
+      g.instanceCount = ATLAS_COLS * 2;
+      const material = this.bodyMaterial(true);
+      const mesh = new THREE.Mesh(g, material);
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      disposables.push(g, base, material);
+    }
     const camera = new THREE.OrthographicCamera(0, CELL_W * ATLAS_COLS, CELL_Y0 + CELL_H * 2, CELL_Y0, -5, 5);
     camera.position.z = 2;
     const target = renderer.getRenderTarget();
@@ -576,9 +759,7 @@ export class Crowd {
     renderer.render(scene, camera);
     renderer.setRenderTarget(target);
     renderer.setClearColor(clear, alpha);
-    g.dispose();
-    base.dispose();
-    material.dispose();
+    for (const d of disposables) d.dispose();
     this.atlas = rt;
     this.atlasNode.value = rt.texture;
     this.setBandVisible(2, true);

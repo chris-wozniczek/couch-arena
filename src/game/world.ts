@@ -6,6 +6,7 @@
 import * as THREE from 'three/webgpu';
 import { Arena } from '../render/arena';
 import { Boxer, loadBoxerAssets } from '../render/boxer';
+import { loadCrowdAssets } from '../render/crowd-assets';
 import { AUTO_TIER, Engine, TIERS, type QualityTier } from '../render/engine';
 import { FirstPersonGloves } from '../render/fpGloves';
 import { setPhotoTier } from '../render/textures';
@@ -101,7 +102,10 @@ export class World {
     this.scene.add(this.camera);
     onProgress(0.35, 'Loading fighters');
     const loadingFighters = loadBoxerAssets(base, this.engine.info.tier);
+    const loadingCrowd = loadCrowdAssets(base);
     this.arena.loadEnvironment(this.engine.renderer);
+    const crowdArchetypes = await loadingCrowd;
+    if (crowdArchetypes) this.arena.crowd.useArchetypes(crowdArchetypes);
     onProgress(0.45, 'Baking bounce light');
     this.arena.setTier(this.engine.info.tier);
     this.arena.crowd.bakeImpostors(this.engine.renderer, this.engine.info.tier);

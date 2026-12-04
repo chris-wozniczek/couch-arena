@@ -1,0 +1,104 @@
+import * as THREE from 'three/webgpu';
+
+const MAGIC = 0x43525744; // 'CRWD'
+const POS_SCALE = 4096;
+
+/** Symmetric positive-side joint pivots (metres, in seat-origin rest space). */
+export interface CrowdPivots {
+  shoulderX: number;
+  shoulderY: number;
+  elbowX: number;
+  elbowY: number;
+  hipX: number;
+  hipY: number;
+  kneeX: number;
+  kneeY: number;
+}
+
+export interface CrowdArchetype {
+  pivots: CrowdPivots;
+  /** `[near, mid]` LOD geometries with `position`, `normal`, and `rig` (`part, limbId, limbW, lowerW`). */
+  lods: [THREE.BufferGeometry, THREE.BufferGeometry];
+}
+
+/** Parses `public/models/crowd.bin` built by `scripts/build-crowd-assets.mjs`. */
+export function parseCrowdBinary(buffer: ArrayBuffer): CrowdArchetype[] {
+  const dv = new DataView(buffer);
+  const u8 = new Uint8Array(buffer);
+  if (dv.getUint32(0, true) !== MAGIC) throw new Error('Invalid crowd.bin magic');
+  const version = dv.getUint32(4, true);
+  if (version !== 1) throw new Error(`Unsupported crowd.bin version ${version}`);
+  const archCount = dv.getUint32(8, true);
+  const lodCount = dv.getUint32(12, true);
+  let off = 16;
+
+  const out: CrowdArchetype[] = [];
+  for (let a = 0; a < archCount; a++) {
+    const pivots: CrowdPivots = {
+      shoulderX: dv.getFloat32(off, true),
+      shoulderY: dv.getFloat32(off + 4, true),
+      elbowX: dv.getFloat32(off + 8, true),
+      elbowY: dv.getFloat32(off + 12, true),
+      hipX: dv.getFloat32(off + 16, true),
+      hipY: dv.getFloat32(off + 20, true),
+      kneeX: dv.getFloat32(off + 24, true),
+      kneeY: dv.getFloat32(off + 28, true),
+    };
+    off += 32;
+
+    const lods: THREE.BufferGeometry[] = [];
+    for (let l = 0; l < lodCount; l++) {
+      const vertCount = dv.getUint32(off, true);
+      const idxCount = dv.getUint32(off + 4, true);
+      off += 8;
+
+      const pos = new Float32Array(vertCount * 3);
+      for (let i = 0; i < vertCount * 3; i++) {
+        pos[i] = dv.getInt16(off + i * 2, true) / POS_SCALE;
+      }
+      off += vertCount * 6;
+
+      const nor = new Float32Array(vertCount * 3);
+      for (let i = 0; i < vertCount * 3; i++) {
+        nor[i] = dv.getInt8(off + i) / 127;
+      }
+      off += vertCount * 3;
+
+      const rig = new Float32Array(vertCount * 4);
+      for (let i = 0; i < vertCount; i++) {
+        rig[i * 4] = u8[off + i * 4]!;
+        rig[i * 4 + 1] = u8[off + i * 4 + 1]!;
+        rig[i * 4 + 2] = u8[off + i * 4 + 2]! / 255;
+        rig[i * 4 + 3] = u8[off + i * 4 + 3]! / 255;
+      }
+      off += vertCount * 4;
+
+      const idx = new Uint16Array(idxCount);
+      for (let i = 0; i < idxCount; i++) {
+        idx[i] = dv.getUint16(off + i * 2, true);
+      }
+      off += idxCount * 2;
+      off = (off + 3) & ~3;
+
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      g.setAttribute('rig', new THREE.BufferAttribute(rig, 4));
+      g.setIndex(new THREE.BufferAttribute(idx, 1));
+      lods.push(g);
+    }
+    out.push({ pivots, lods: [lods[0]!, lods[1]!] });
+  }
+  return out;
+}
+
+/** Loads the compact rigged CC0 crowd archetypes (returns `null` if unavailable, e.g. in unit tests). */
+export async function loadCrowdAssets(base: string): Promise<CrowdArchetype[] | null> {
+  try {
+    const res = await fetch(`${base}models/crowd.bin`);
+    if (!res.ok) return null;
+    return parseCrowdBinary(await res.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
