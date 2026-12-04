@@ -35,7 +35,18 @@ export function resolveChromePath() {
   return undefined;
 }
 
-export const SHOTS = ['menu', 'ringside', 'broadcast', 'apron', 'closeup', 'late', 'hit', 'crowd', 'replay'];
+export const SHOTS = [
+  'menu',
+  'ringside',
+  'broadcast',
+  'apron',
+  'closeup',
+  'late',
+  'hit',
+  'crowd',
+  'replay',
+  'wide',
+];
 export const VIEWPORT = { width: 1920, height: 1080 };
 
 function parseArgs(argv) {
@@ -198,6 +209,7 @@ export async function renderShot({ shot }) {
     hit: 0.95,
     crowd: 0.8,
     replay: 0.9,
+    wide: 0.45,
   }[shot];
   w.arena.excitement.value = excitement;
   const step = (dt) => {
@@ -243,6 +255,9 @@ export async function renderShot({ shot }) {
     const c = w.opponent.root.position;
     place(c.x + Math.sin(0.8) * 2.1, 1.25, c.z + Math.cos(0.8) * 2.1, 38);
     look(c.x - 0.03, 1.37, c.z + 0.09);
+  } else if (shot === 'wide') {
+    place(5.2, 8, 16, 55);
+    look(0, 3, 0);
   }
   if (shot === 'hit' || shot === 'replay') {
     // Warm temporal history on the pre-hit frame, then land a heavy cross and render the impact.

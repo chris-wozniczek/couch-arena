@@ -125,6 +125,14 @@ export class World {
     this.opponent.setBrandingVisible(showBranding);
     this.second.setBrandingVisible(showBranding);
     this.scene.add(this.opponent.root, this.second.root);
+    await this.arena.bakeFighterBanners(
+      this.engine.renderer,
+      [
+        { root: this.opponent.root, name: 'VOLKOV', record: '14-0 · 11 KO', accent: 0xa91e37 },
+        { root: this.second.root, name: 'REYES', record: '12-1 · 8 KO', accent: 0x22478d },
+      ],
+      this.engine.info.tier,
+    );
     this.arena.contact.casters = [this.opponent, this.second];
     this.gloves = new FirstPersonGloves(this.camera);
     onProgress(0.9, 'Compiling shaders');

@@ -11,6 +11,7 @@ import {
   instanceIndex,
   time,
   uniform,
+  vec2,
   vec3,
   float,
   hash,
@@ -22,19 +23,25 @@ import {
   color,
   lights,
   materialColor,
+  texture,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { LightProbeGrid } from 'three/addons/lighting/LightProbeGrid.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import type { QualityTier } from './engine';
 import { ArenaBounce, useTintedProbeGrid } from './bounce';
 import { ContactShadows } from './contact-shadows';
 import { Crowd, type RingsidePerson, type Stands } from './crowd';
 import {
   bannerTexture,
+  hazeSpriteTexture,
+  ledPixelGridTexture,
   matTexture,
   noiseNormalMap,
   photoTexture,
+  portraitBackdropTexture,
+  portraitLabelTexture,
   ropeSleeveTexture,
   turnbuckleTexture,
 } from './textures';
@@ -48,7 +55,16 @@ const STANDS: Stands = {
   rows: 14,
   dist: (r) => 6.2 + r * 0.9,
   seat: (r) => -PLATFORM_H + 0.45 + r * 0.42,
+  blocksSlot: (x, _y, z) => Math.abs(x) < 3.2 && z > 5.0 && z < 10.2,
+  extraSlots: 40,
 };
+
+interface FighterPortrait {
+  root: THREE.Object3D;
+  name: string;
+  record: string;
+  accent: number;
+}
 
 /**
  * Irradiance probes per tier (x, y, z) over the ring interior. Each probe is one 16² cubemap capture at
@@ -69,8 +85,20 @@ export class Arena {
   readonly bounce = new ArenaBounce();
   private readonly flashBurst = uniform(0);
   private readonly ledBoards: THREE.MeshBasicMaterial[] = [];
+  private readonly boardScreens: THREE.Mesh[] = [];
+  private readonly boardPortraitMode = uniform(0);
+  private readonly boardPortraitIndex = uniform(0);
+  private readonly portraitTargets: THREE.RenderTarget[] = [];
   private keyLights: THREE.SpotLight[] = [];
   private shadowTurn = 0;
+  private boardElapsed = 0;
+  private boardLastSecond = -1;
+  private boardCanvas?: HTMLCanvasElement;
+  private boardContext?: CanvasRenderingContext2D;
+  private boardTexture?: THREE.CanvasTexture;
+  private boardGridTexture?: THREE.CanvasTexture;
+  private boardGlow?: THREE.PointLight;
+  private tunnelHazeMaterial?: THREE.MeshBasicMaterial;
   /** Fighter contact shadows on the canvas. */
   readonly contact = new ContactShadows(RING_FLOOR);
   private readonly lightCones: THREE.Mesh[] = [];
@@ -94,6 +122,7 @@ export class Arena {
     this.buildLights();
     this.buildSeatingAndCrowd();
     this.buildFloorAndScreens();
+    this.buildWalkoutTunnel();
     this.buildPressRow();
     this.group.add(this.floorReflections);
   }
@@ -126,6 +155,114 @@ export class Arena {
     pmrem.dispose();
     panel.dispose();
     for (const material of materials) material.dispose();
+  }
+
+  async bakeFighterBanners(
+    renderer: THREE.WebGPURenderer,
+    fighters: readonly FighterPortrait[],
+    tier: QualityTier,
+  ): Promise<void> {
+    const width = tier === 'low' ? 256 : 512;
+    const height = width * 2;
+    const backdropMap = portraitBackdropTexture();
+    const backdropGeometry = new THREE.PlaneGeometry(8, 8);
+    const backdropMaterial = new THREE.MeshBasicMaterial({
+      map: backdropMap,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    const backdrop = new THREE.Mesh(backdropGeometry, backdropMaterial);
+    backdrop.position.set(0, 1.1, -2.2);
+
+    const portraitScene = new THREE.Scene();
+    portraitScene.environment = this.scene.environment;
+    portraitScene.environmentIntensity = this.scene.environmentIntensity;
+    portraitScene.add(backdrop);
+    portraitScene.add(new THREE.AmbientLight(0xffe1c6, 0.65));
+    const key = new THREE.DirectionalLight(0xffd2ad, 2.8);
+    key.position.set(-3, 4, 4);
+    const rim = new THREE.DirectionalLight(0x7194ff, 3.4);
+    rim.position.set(2.5, 3.2, -3);
+    const fill = new THREE.DirectionalLight(0xffffff, 0.75);
+    fill.position.set(3, 2, 3);
+    portraitScene.add(key, rim, fill);
+
+    const models = fighters.map(({ root }) => {
+      root.updateMatrixWorld(true);
+      const clone = cloneSkinned(root);
+      clone.position.set(0, 0, 0);
+      clone.rotation.set(0, 0, 0);
+      clone.visible = true;
+      portraitScene.add(clone);
+      return clone;
+    });
+    const camera = new THREE.PerspectiveCamera(30, width / height, 0.1, 30);
+    camera.position.set(0.9, 1.22, 2.65);
+    camera.lookAt(0, 1.08, 0);
+    camera.updateProjectionMatrix();
+
+    const targets = fighters.map(() => {
+      const target = new THREE.RenderTarget(width, height, { depthBuffer: true, stencilBuffer: false });
+      target.texture.colorSpace = THREE.SRGBColorSpace;
+      target.texture.minFilter = THREE.LinearFilter;
+      target.texture.magFilter = THREE.LinearFilter;
+      target.texture.generateMipmaps = false;
+      return target;
+    });
+    await renderer.compileAsync(portraitScene, camera);
+    const previousTarget = renderer.getRenderTarget();
+    for (let i = 0; i < targets.length; i++) {
+      for (const [index, model] of models.entries()) model.visible = index === i;
+      renderer.setRenderTarget(targets[i]!);
+      renderer.render(portraitScene, camera);
+    }
+    renderer.setRenderTarget(previousTarget);
+
+    for (const [index, fighter] of fighters.entries()) {
+      const target = targets[index]!;
+      const label = portraitLabelTexture(
+        fighter.name,
+        fighter.record,
+        new THREE.Color(fighter.accent).getStyle(),
+      );
+      this.portraitTargets.push(target);
+
+      const banner = new THREE.Group();
+      banner.position.set(index === 0 ? -5.55 : 5.55, 4.55, index === 0 ? 5.5 : -7.35);
+      const widthMeters = 1.3;
+      const heightMeters = 2.6;
+      const frameParts = [
+        new THREE.BoxGeometry(widthMeters + 0.14, 0.045, 0.06).translate(0, heightMeters / 2 + 0.02, 0),
+        new THREE.BoxGeometry(0.025, heightMeters, 0.04).translate(-widthMeters / 2, 0, 0),
+        new THREE.BoxGeometry(0.025, heightMeters, 0.04).translate(widthMeters / 2, 0, 0),
+        new THREE.BoxGeometry(0.018, 0.45, 0.018).translate(-0.43, heightMeters / 2 + 0.34, 0),
+        new THREE.BoxGeometry(0.018, 0.45, 0.018).translate(0.43, heightMeters / 2 + 0.34, 0),
+      ];
+      const frame = new THREE.Mesh(
+        mergeGeometries(frameParts)!,
+        new THREE.MeshStandardMaterial({ color: 0x292a32, metalness: 0.72, roughness: 0.38 }),
+      );
+      banner.add(frame);
+      for (const part of frameParts) part.dispose();
+
+      const posterMaterial = new THREE.MeshBasicNodeMaterial({
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      const posterUv = uv();
+      const portraitColor = texture(target.texture, vec2(posterUv.x, float(1).sub(posterUv.y)));
+      const labelColor = texture(label, uv());
+      posterMaterial.colorNode = mix(portraitColor.rgb, labelColor.rgb, labelColor.a);
+      const poster = new THREE.Mesh(new THREE.PlaneGeometry(widthMeters, heightMeters), posterMaterial);
+      poster.position.z = 0.034;
+      banner.add(poster);
+      this.group.add(banner);
+    }
+
+    this.installBoardPortraitMaterial();
+    backdropGeometry.dispose();
+    backdropMaterial.dispose();
+    backdropMap.dispose();
   }
 
   /**
@@ -661,13 +798,15 @@ export class Arena {
         const person = new THREE.Vector3(localX, 0, 0.67)
           .applyAxisAngle(new THREE.Vector3(0, 1, 0), angle)
           .add(desk.position);
-        this.ringsidePeople.push({
-          x: person.x,
-          y: -PLATFORM_H - 0.1 + 0.45,
-          z: person.z,
-          yaw: angle + Math.PI,
-          pose: 'seated',
-        });
+        if (side !== 0) {
+          this.ringsidePeople.push({
+            x: person.x,
+            y: -PLATFORM_H - 0.1 + 0.45,
+            z: person.z,
+            yaw: angle + Math.PI,
+            pose: 'seated',
+          });
+        }
       }
     }
     const floorY = -PLATFORM_H - 0.1;
@@ -949,6 +1088,77 @@ export class Arena {
     ledMat.dispose();
   }
 
+  private buildWalkoutTunnel(): void {
+    const floorY = -PLATFORM_H - 0.1;
+    const width = 3.9;
+    const height = 2.8;
+    const depth = 2.3;
+    const centerZ = 6.2;
+    const frontZ = centerZ + depth / 2;
+    const backZ = centerZ - depth / 2;
+    const topY = floorY + height;
+
+    const recess = new THREE.Mesh(
+      new THREE.PlaneGeometry(width, height),
+      new THREE.MeshBasicMaterial({ color: 0x080a12, side: THREE.DoubleSide }),
+    );
+    recess.position.set(0, floorY + height / 2, backZ);
+    this.group.add(recess);
+
+    const frameParts = [
+      new THREE.BoxGeometry(width, 0.1, 0.12).translate(0, topY, frontZ),
+      new THREE.BoxGeometry(0.1, height, 0.12).translate(-width / 2, floorY + height / 2, frontZ),
+      new THREE.BoxGeometry(0.1, height, 0.12).translate(width / 2, floorY + height / 2, frontZ),
+    ];
+    const frame = new THREE.Mesh(
+      mergeGeometries(frameParts)!,
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0x4b91ff).multiplyScalar(2.4),
+        toneMapped: false,
+      }),
+    );
+    this.emitters.push(frame);
+    this.group.add(frame);
+    for (const part of frameParts) part.dispose();
+
+    const haze = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.15, 2.3),
+      new THREE.MeshBasicMaterial({
+        map: hazeSpriteTexture(),
+        color: 0xa9caff,
+        transparent: true,
+        opacity: 0.36,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
+    );
+    haze.position.set(0, floorY + 1.45, backZ + 0.16);
+    this.tunnelHazeMaterial = haze.material as THREE.MeshBasicMaterial;
+    this.group.add(haze);
+
+    const lettering = bannerTexture('COUCH ARENA', '#080d18', '#dceaff', 1024, 128);
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(width, 0.42),
+      new THREE.MeshBasicMaterial({
+        map: lettering,
+        color: new THREE.Color(1.5, 1.5, 1.5),
+        toneMapped: false,
+      }),
+    );
+    sign.position.set(0, topY + 0.27, frontZ);
+    this.group.add(sign);
+
+    const runway = new THREE.Mesh(
+      new THREE.PlaneGeometry(6.4, 7.0),
+      new THREE.MeshBasicMaterial({ color: 0x111624 }),
+    );
+    runway.rotation.x = -Math.PI / 2;
+    runway.position.set(0, floorY + 0.018, centerZ + 0.5);
+    this.group.add(runway);
+  }
+
   private buildVideoBoard(): void {
     const board = new THREE.Group();
     board.position.set(0, 7.38, 0);
@@ -957,8 +1167,18 @@ export class Arena {
       new THREE.MeshStandardMaterial({ color: 0x22212a, roughness: 0.72, metalness: 0.35 }),
     );
     board.add(housing);
-    const display = bannerTexture('COUCH ARENA|FIGHT NIGHT', '#5c1427', '#ffe0a4', 512, 192);
-    const glass = new THREE.MeshBasicMaterial({ map: display, color: new THREE.Color(1.7, 1.7, 1.7) });
+    this.boardCanvas = document.createElement('canvas');
+    this.boardCanvas.width = 512;
+    this.boardCanvas.height = 192;
+    this.boardContext = this.boardCanvas.getContext('2d')!;
+    this.boardTexture = new THREE.CanvasTexture(this.boardCanvas);
+    this.boardTexture.colorSpace = THREE.SRGBColorSpace;
+    this.boardGridTexture = ledPixelGridTexture();
+    const glass = new THREE.MeshBasicMaterial({
+      map: this.boardTexture,
+      color: new THREE.Color(1.5, 1.5, 1.5),
+      toneMapped: false,
+    });
     const screen = new THREE.PlaneGeometry(2.73, 0.94);
     for (let i = 0; i < 4; i++) {
       const a = (i * Math.PI) / 2;
@@ -966,8 +1186,102 @@ export class Arena {
       face.position.set(Math.sin(a) * 1.456, 0, Math.cos(a) * 1.456);
       face.rotation.y = a;
       board.add(face);
+      this.boardScreens.push(face);
     }
+    const glow = new THREE.PointLight(0x7caaff, 5, 14, 1.5);
+    glow.position.y = -0.15;
+    board.add(glow);
+    this.boardGlow = glow;
+    this.emitters.push(glow);
     this.group.add(board);
+    this.drawVideoBoard(0, 0);
+  }
+
+  private installBoardPortraitMaterial(): void {
+    if (!this.boardTexture || !this.boardGridTexture || this.portraitTargets.length < 2) return;
+    const material = new THREE.MeshBasicNodeMaterial({ toneMapped: false });
+    const screenUv = uv();
+    const base = texture(this.boardTexture, screenUv);
+    const grid = texture(this.boardGridTexture, screenUv.mul(vec2(48, 18)));
+    const portraitUv = vec2(screenUv.x.sub(0.44).div(0.12), float(1).sub(screenUv.y.sub(0.16).div(0.68)));
+    const red = texture(this.portraitTargets[0]!.texture, portraitUv);
+    const blue = texture(this.portraitTargets[1]!.texture, portraitUv);
+    const portrait = mix(red.rgb, blue.rgb, this.boardPortraitIndex);
+    const inCard = step(float(0.44), screenUv.x)
+      .mul(step(screenUv.x, float(0.56)))
+      .mul(step(float(0.16), screenUv.y))
+      .mul(step(screenUv.y, float(0.84)))
+      .mul(this.boardPortraitMode);
+    material.colorNode = mix(base.rgb, portrait, inCard).mul(float(1).sub(grid.a.mul(0.26)));
+    for (const screen of this.boardScreens) screen.material = material;
+  }
+
+  private drawVideoBoard(mode: number, portraitIndex: number): void {
+    const ctx = this.boardContext;
+    const textureMap = this.boardTexture;
+    if (!ctx || !textureMap) return;
+    const w = this.boardCanvas!.width;
+    const h = this.boardCanvas!.height;
+    const gradient = ctx.createLinearGradient(0, 0, 0, h);
+    gradient.addColorStop(0, '#1d2436');
+    gradient.addColorStop(0.52, mode === 2 ? '#28131b' : '#101521');
+    gradient.addColorStop(1, '#07090e');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = mode === 2 ? '#ff8c5a' : '#76aaff';
+    ctx.fillRect(0, 0, w, 6);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (mode === 0) {
+      ctx.fillStyle = '#ffe2b4';
+      ctx.font = '900 24px "Arial Black", Impact, sans-serif';
+      ctx.fillText('MAIN EVENT', w / 2, 22);
+      ctx.font = '900 24px "Arial Black", Impact, sans-serif';
+      ctx.fillStyle = portraitIndex === 0 ? '#f2b483' : '#d7d9e0';
+      ctx.fillText('VOLKOV', 111, 100);
+      ctx.fillStyle = portraitIndex === 1 ? '#8db8ff' : '#d7d9e0';
+      ctx.fillText('REYES', 401, 100);
+      ctx.fillStyle = '#aeb5c4';
+      ctx.font = '700 15px Arial, sans-serif';
+      ctx.fillText('14-0  ·  11 KO', 111, 129);
+      ctx.fillText('12-1  ·  8 KO', 401, 129);
+      ctx.fillStyle = '#ffe2b4';
+      ctx.font = '700 14px Arial, sans-serif';
+      ctx.fillText('FIGHT NIGHT', w / 2, 177);
+    } else if (mode === 1) {
+      const remaining = Math.max(0, 180 - Math.floor(this.boardElapsed));
+      const clock = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
+      ctx.fillStyle = '#f0e6d2';
+      ctx.font = '900 50px "Arial Black", Impact, sans-serif';
+      ctx.fillText('ROUND 2', w / 2, 72);
+      ctx.fillStyle = '#ffdfac';
+      ctx.font = '900 76px "Arial Black", Impact, sans-serif';
+      ctx.fillText(clock, w / 2, 151);
+    } else {
+      const sponsors = ['VOLTWAVE', 'KESTREL', 'COUCH ARENA'];
+      const sponsor = sponsors[Math.floor(this.boardElapsed / 2) % sponsors.length]!;
+      ctx.fillStyle = '#f1e9d9';
+      ctx.font = '900 43px "Arial Black", Impact, sans-serif';
+      ctx.fillText(sponsor, w / 2, 100);
+      ctx.fillStyle = '#ff9a62';
+      ctx.font = '700 16px Arial, sans-serif';
+      ctx.fillText('OFFICIAL FIGHT NIGHT PARTNER', w / 2, 151);
+    }
+    textureMap.needsUpdate = true;
+  }
+
+  private updateVideoBoard(dt: number): void {
+    if (!this.boardTexture) return;
+    this.boardElapsed += dt;
+    const second = Math.floor(this.boardElapsed);
+    if (second === this.boardLastSecond) return;
+    this.boardLastSecond = second;
+    const mode = Math.floor(this.boardElapsed / 6) % 3;
+    const portraitIndex = Math.floor(this.boardElapsed / 3) % 2;
+    this.boardPortraitMode.value = mode === 0 ? 1 : 0;
+    this.boardPortraitIndex.value = portraitIndex;
+    this.drawVideoBoard(mode, portraitIndex);
   }
 
   setTier(tier: QualityTier): void {
@@ -975,6 +1289,7 @@ export class Arena {
     this.tier = tier;
     this.floorReflections.visible = tier !== 'low';
     this.crowd.setTier(tier);
+    if (this.boardGlow) this.boardGlow.visible = tier !== 'low';
     for (const [index, cone] of this.lightCones.entries()) {
       cone.visible = tier === 'ultra' || tier === 'high' || (tier === 'medium' && index === 0);
     }
@@ -1003,6 +1318,10 @@ export class Arena {
   update(dt: number, excitementTarget: number): void {
     this.excitement.value += (excitementTarget - this.excitement.value) * Math.min(1, dt * 1.5);
     this.crowd.update(dt);
+    this.updateVideoBoard(dt);
+    if (this.tunnelHazeMaterial) {
+      this.tunnelHazeMaterial.opacity = 0.36 + Math.sin(this.boardElapsed * 0.9) * 0.04;
+    }
     const { bounce } = this;
     bounce.update(dt, this.excitement.value);
     this.flashBurst.value = bounce.flash;

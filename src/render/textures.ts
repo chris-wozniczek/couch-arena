@@ -229,6 +229,74 @@ export function bannerTexture(text: string, bg: string, fg: string, w = 2048, h 
   return t;
 }
 
+export function portraitBackdropTexture(): THREE.CanvasTexture {
+  const [c, ctx] = canvas(512, 1024);
+  const g = ctx.createLinearGradient(0, 0, 512, 1024);
+  g.addColorStop(0, '#25283a');
+  g.addColorStop(0.48, '#121622');
+  g.addColorStop(1, '#07090e');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, c.width, c.height);
+  const glow = ctx.createRadialGradient(256, 410, 40, 256, 430, 470);
+  glow.addColorStop(0, 'rgba(120, 150, 205, 0.26)');
+  glow.addColorStop(1, 'rgba(8, 10, 16, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, c.width, c.height);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+export function portraitLabelTexture(name: string, record: string, accent: string): THREE.CanvasTexture {
+  const [c, ctx] = canvas(256, 512);
+  const top = 350;
+  const g = ctx.createLinearGradient(0, top, 0, c.height);
+  g.addColorStop(0, 'rgba(5, 7, 12, 0)');
+  g.addColorStop(0.18, 'rgba(5, 7, 12, 0.78)');
+  g.addColorStop(1, 'rgba(5, 7, 12, 0.97)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, top, c.width, c.height - top);
+  ctx.fillStyle = accent;
+  ctx.fillRect(22, 403, 212, 7);
+  ctx.fillStyle = '#fff2d7';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 32px "Arial Black", Impact, sans-serif';
+  ctx.fillText(name, 128, 448, 224);
+  ctx.fillStyle = '#c5c7d0';
+  ctx.font = '700 15px Arial, sans-serif';
+  ctx.fillText(record, 128, 482, 224);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+export function ledPixelGridTexture(): THREE.CanvasTexture {
+  const [c, ctx] = canvas(16, 16);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+  for (let y = 0; y < c.height; y += 4) {
+    for (let x = 0; x < c.width; x += 4) ctx.fillRect(x, y, 1, 1);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+export function hazeSpriteTexture(): THREE.CanvasTexture {
+  const [c, ctx] = canvas(128, 128);
+  const g = ctx.createRadialGradient(64, 64, 3, 64, 64, 62);
+  g.addColorStop(0, 'rgba(225, 239, 255, 0.7)');
+  g.addColorStop(0.35, 'rgba(174, 205, 255, 0.32)');
+  g.addColorStop(1, 'rgba(120, 165, 255, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, c.width, c.height);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 export function ropeSleeveTexture(base: string, ink: string): THREE.CanvasTexture {
   const w = 1024;
   const h = 256;

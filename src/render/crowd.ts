@@ -52,6 +52,10 @@ export interface Stands {
   dist(r: number): number;
   /** Seat height (world y) for row r. */
   seat(r: number): number;
+  /** Slots occupied by arena structures. */
+  blocksSlot?(x: number, y: number, z: number): boolean;
+  /** Extra candidates to keep the requested crowd count after blocked slots are removed. */
+  extraSlots?: number;
 }
 
 const BANDS: readonly (readonly [number, number])[] = [
@@ -362,6 +366,7 @@ export class Crowd {
     let s = 7 + from;
     const rng = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
     const out: number[][] = [];
+    const candidateCount = count + (this.stands.extraSlots ?? 0);
     const groups: Array<{ row: number; distance: number; side: number; seats: number; remainder: number }> =
       [];
     for (let r = from; r < to; r++) {
@@ -371,13 +376,13 @@ export class Crowd {
     const totalLength = groups.reduce((sum, group) => sum + 2 * group.distance - 0.7, 0);
     let allocated = 0;
     for (const group of groups) {
-      const exact = (count * (2 * group.distance - 0.7)) / totalLength;
+      const exact = (candidateCount * (2 * group.distance - 0.7)) / totalLength;
       group.seats = Math.floor(exact);
       group.remainder = exact - group.seats;
       allocated += group.seats;
     }
     groups.sort((a, b) => b.remainder - a.remainder);
-    for (let i = 0; i < count - allocated; i++) groups[i]!.seats++;
+    for (let i = 0; i < candidateCount - allocated; i++) groups[i]!.seats++;
     for (const group of groups) {
       const { row, distance: d, side, seats } = group;
       const a = (side * Math.PI) / 2;
@@ -390,7 +395,11 @@ export class Crowd {
         const scale = 0.9 + rng() * 0.2;
         const height = 0.9 + rng() * 0.18;
         const delay = (d - this.stands.dist(0)) * 0.035 + rng() * 0.22;
-        out.push([x + (rng() - 0.5) * 0.08, this.stands.seat(row), z, yaw, scale, height, rng(), delay]);
+        const slotX = x + (rng() - 0.5) * 0.08;
+        const slotY = this.stands.seat(row);
+        const seed = rng();
+        if (this.stands.blocksSlot?.(slotX, slotY, z)) continue;
+        out.push([slotX, slotY, z, yaw, scale, height, seed, delay]);
       }
     }
     for (let i = out.length - 1; i > 0; i--) {
