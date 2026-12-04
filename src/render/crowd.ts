@@ -656,20 +656,29 @@ export class Crowd {
       vec3(0.22, 0.13, 0.085),
       rand(seed, 10).mul(2).sub(1).max(0),
     );
-    // Team colours dominate near the ring corners; the rest is everyday clothing.
+    // Twelve of twenty shirt tones are dark/neutral, with muted colour and one rare bright red.
     const shirt = pick(
       [
-        0x9a1020, 0x8c0f1c, 0x1d3f9e, 0x173584, 0xd8d6d0, 0x121214, 0x3a3a40, 0x1f2a44, 0x47502c, 0x6a1c2a,
-        0xb08a2c, 0x1e5a5a, 0xa0566c, 0xc8643a, 0x6b6f78, 0x2e4d2a,
+        0x141517, 0x202124, 0x2c2e32, 0x3c3e42, 0x18222f, 0x253448, 0x35465a, 0x65676a, 0x8c8b86, 0xb2ada4,
+        0xd0c9bb, 0x6c655b, 0x535d4e, 0x4f5d6b, 0x674a48, 0x5a624c, 0x61596b, 0x796c5a, 0x6d4c3c, 0xb34731,
       ],
       rand(seed, 11),
     );
-    const pants = pick([0x1a2640, 0x0e0f12, 0x6b5f44, 0x34363c, 0x3a5070, 0x262019], rand(seed, 12));
+    const pants = pick(
+      [0x151619, 0x232427, 0x303136, 0x1b2636, 0x2f3b4c, 0x5f6062, 0x817d74, 0x706553, 0x4b5546, 0x435367],
+      rand(seed, 12),
+    );
     const hair = pick([0x0b0807, 0x1c120b, 0x3a2414, 0x8a6a3a, 0x7a7a78, 0x5a2410], rand(seed, 13));
-    const hat = pick([0x14161c, 0x9a1020, 0x1d3f9e, 0xd8d6d0, 0x2e4d2a], rand(seed, 14));
+    const hat = pick(
+      [
+        0x141619, 0x202226, 0x2c2f33, 0x383b40, 0x1a2635, 0x263448, 0x394a5e, 0x626467, 0x87857e, 0xb0aa9f,
+        0xd0cabc, 0x625a4e, 0x493f36, 0x292a2d, 0x525f4b, 0x566170, 0x6b4f4c, 0x64694e, 0x70665a, 0xb34731,
+      ],
+      rand(seed, 14),
+    );
     const capped = step(0.85, rand(seed, 6));
     const sleeves = step(0.55, rand(seed, 15));
-    const shoes = pick([0xe8e6e0, 0x101012, 0x5a4030], rand(seed, 16));
+    const shoes = pick([0x18181a, 0x18181a, 0x323335, 0x6b5f50, 0x8d8a82], rand(seed, 16));
     return { skin, shirt, pants, hair: mix(hair, hat, capped), hat, sleeves, shoes };
   }
 
@@ -679,11 +688,14 @@ export class Crowd {
    */
   private shade(albedo: V3, material: THREE.MeshStandardNodeMaterial) {
     const y = positionWorld.y;
+    const radial = positionWorld.x.mul(positionWorld.x).add(positionWorld.z.mul(positionWorld.z)).pow(0.5);
     const falloff = float(1).sub(y.add(1.1).div(5.8).clamp(0, 0.72));
-    material.colorNode = albedo.mul(falloff);
+    const distanceFalloff = float(1).sub(smoothstep(6.2, 17.9, radial).mul(0.15));
+    const heightLight = float(1).sub(smoothstep(0.6, 5.8, y).mul(0.38));
+    material.colorNode = albedo.mul(falloff).mul(distanceFalloff);
     const spill = albedo
       .mul(vec3(0.5, 0.12, 0.055))
-      .mul(falloff.mul(falloff))
+      .mul(falloff.mul(falloff).mul(heightLight).mul(distanceFalloff))
       .mul(
         sin(positionWorld.x.mul(0.55).add(positionWorld.z.mul(0.66)))
           .mul(0.3)
@@ -696,10 +708,11 @@ export class Crowd {
       .add(0.65)
       .clamp(0.2, 1.2);
     const house = albedo
-      .mul(vec3(0.22, 0.11, 0.06))
-      .mul(smoothstep(0.8, 3.6, y))
+      .mul(vec3(0.13, 0.07, 0.03))
+      .mul(heightLight)
+      .mul(distanceFalloff)
       .mul(pool);
-    material.emissiveNode = spill.add(house).mul(vec3(6, 14, 12));
+    material.emissiveNode = spill.add(house).mul(vec3(5.9, 14, 13.7));
   }
 
   private bodyMaterial(bake = false): THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial {
@@ -765,7 +778,7 @@ export class Crowd {
         .max(0)
         .mul(0.25);
       const eyeDark = isPart(part, EYES).mul(0.8).oneMinus();
-      const accentLift = isPart(part, ACCENT).mul(0.25).add(1);
+      const accentLift = isPart(part, ACCENT).mul(0.1).add(1);
       const shade = key.mul(0.72).add(rim).add(0.24).mul(eyeDark).mul(accentLift).clamp(0, 1);
       const shirt = isPart(part, SHIRT).add(isPart(part, ACCENT).mul(0.45));
       const skin = isPart(part, SKIN);
@@ -775,7 +788,7 @@ export class Crowd {
     const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.78 });
     m.positionNode = this.archetypeRig(pose, pivots, seed, iPos, iMeta);
     const c = this.palette(seed);
-    const accent = mix(vec3(0.86, 0.85, 0.82), c.shirt, 0.14);
+    const accent = mix(vec3(0.68, 0.66, 0.62), c.shirt, 0.12);
     let albedo: V3 = c.pants;
     albedo = mix(albedo, c.shirt, isPart(part, SHIRT));
     albedo = mix(albedo, c.skin, isPart(part, SKIN));
