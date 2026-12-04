@@ -131,6 +131,7 @@ export class Arena {
     useTintedProbeGrid(renderer);
     const grid = new LightProbeGrid(RING_HALF * 1.84, 2.3, RING_HALF * 1.84, x, y, z);
     grid.position.set(0, 1.3, 0);
+    grid.userData.arenaBounce = this.bounce;
     const hidden = [...this.emitters, ...this.lightCones].filter((o) => o.visible);
     for (const o of hidden) o.visible = false;
     const fog = this.scene.fog;
@@ -871,11 +872,10 @@ export class Arena {
     const { bounce } = this;
     bounce.update(dt, this.excitement.value);
     this.flashBurst.value = bounce.flash;
-    for (const board of this.ledBoards) {
-      board.color.setScalar(2.2 * bounce.led);
+    for (const [side, board] of this.ledBoards.entries()) {
+      board.color.setScalar(2.2 * bounce.ledBrightness[side]!);
       board.map!.offset.x = (board.map!.offset.x + dt * 0.04) % 1;
     }
-    this.probes?.color.copy(bounce.tint);
   }
 }
 

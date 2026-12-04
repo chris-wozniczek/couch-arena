@@ -256,6 +256,7 @@ export async function renderShot({ shot }) {
       blocked: false,
       broadcast: true,
     });
+    w.arena.react(1);
     w.impactFx(1, false);
     frames = shot === 'hit' ? 5 : 12;
   }
