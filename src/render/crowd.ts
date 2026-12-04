@@ -231,13 +231,15 @@ export class Crowd {
   readonly materials: THREE.NodeMaterial[] = [];
   private readonly hitAt = uniform(-100);
   private readonly hitStrength = uniform(0);
-  /** Per band, one mesh per (archetype × stand side) so the frustum culls the stands behind the camera. */
+  /** Per band, one mesh per archetype with all stand sides instanced together. */
   private readonly bands: CrowdBand[] = [];
   private readonly ringsideParts: CrowdBand['parts'] = [];
   private readonly bandSlots: number[][][];
   private archetypes: CrowdArchetype[] | null = null;
+  private tier: QualityTier = 'high';
   private atlas: THREE.RenderTarget | null = null;
   private readonly atlasNode = texture(new THREE.Texture());
+  private readonly farMaterial: THREE.NodeMaterial;
 
   constructor(
     readonly group: THREE.Group,
@@ -249,7 +251,8 @@ export class Crowd {
     this.addBand(personGeometry(true), this.bandSlots[0]!, max[0], this.bodyMaterial());
     this.addBand(personGeometry(false), this.bandSlots[1]!, max[1], this.bodyMaterial());
     const quad = new THREE.PlaneGeometry(CELL_W, CELL_H).translate(0, CELL_Y0 + CELL_H / 2, 0);
-    this.addBand(quad, this.bandSlots[2]!, max[2], this.impostorMaterial());
+    this.farMaterial = this.impostorMaterial();
+    this.addBand(quad, this.bandSlots[2]!, max[2], this.farMaterial);
     this.setBandVisible(2, false);
   }
 
@@ -257,9 +260,10 @@ export class Crowd {
    * Replaces the procedural fallback bands (near & mid 3D crowd) with rigged CC0 human archetypes.
    * Call before `setTier`, `bakeImpostors` and `bakeBounceLight`.
    */
-  useArchetypes(archetypes: CrowdArchetype[]): void {
+  useArchetypes(archetypes: CrowdArchetype[], tier: QualityTier = this.tier): void {
     if (!archetypes.length) return;
     this.archetypes = archetypes;
+    this.tier = tier;
     const max = CROWD_COUNTS.high;
     for (let b = 0; b < 2; b++) {
       const old = this.bands[b]!;
@@ -267,12 +271,20 @@ export class Crowd {
         this.group.remove(part.mesh);
         part.geometry.dispose();
         const mat = part.mesh.material as THREE.NodeMaterial;
-        const idx = this.materials.indexOf(mat);
-        if (idx >= 0) this.materials.splice(idx, 1);
+        if (mat !== this.farMaterial) {
+          const idx = this.materials.indexOf(mat);
+          if (idx >= 0) this.materials.splice(idx, 1);
+        }
       }
       old.parts.length = 0;
       const slots = this.bandSlots[b]!;
       const n = Math.min(max[b]!, slots.length);
+      if (b === 1 && tier === 'low') {
+        const quad = new THREE.PlaneGeometry(CELL_W, CELL_H).translate(0, CELL_Y0 + CELL_H / 2, 0);
+        const sides = [{ ranks: Array.from({ length: n }, (_, i) => i), slots: slots.slice(0, n) }];
+        this.populateBandParts(old, b, quad, sides, this.farMaterial);
+        continue;
+      }
       for (let a = 0; a < archetypes.length; a++) {
         const arch = archetypes[a]!;
         const mat = this.archetypeMaterial(arch, false);
@@ -379,8 +391,7 @@ export class Crowd {
   ) {
     this.materials.push(material);
     const n = Math.min(count, slots.length);
-    // Slots stay in their shuffled order; each side keeps the global rank of its people so a lower
-    // tier draws exactly the first `count` of them, spread evenly over the four sides.
+    // Keep the global rank so a lower tier draws exactly the first `count` people across all sides.
     const sides: Array<{ ranks: number[]; slots: number[][] }> = Array.from({ length: 4 }, () => ({
       ranks: [],
       slots: [],
@@ -403,34 +414,37 @@ export class Crowd {
     sides: Array<{ ranks: number[]; slots: number[][] }>,
     material: THREE.NodeMaterial,
   ): void {
+    const instances: Array<{ rank: number; slot: number[] }> = [];
     for (const side of sides) {
-      const k = side.slots.length;
-      if (k === 0) continue;
-      const g = new THREE.InstancedBufferGeometry();
-      g.index = base.index;
-      for (const [name, attr] of Object.entries(base.attributes)) g.setAttribute(name, attr);
-      const pos = new Float32Array(k * 4);
-      const meta = new Float32Array(k * 4);
-      const box = new THREE.Box3();
-      for (let i = 0; i < k; i++) {
-        const slot = side.slots[i]!;
-        pos.set(slot.slice(0, 4), i * 4);
-        meta.set(slot.slice(4, 8), i * 4);
-        box.expandByPoint(new THREE.Vector3(slot[0], slot[1], slot[2]));
-      }
-      // People stand up to ~2.3 m above their seat with arms raised, and lean or reach ~0.8 m.
-      box.max.y += 2.4;
-      box.expandByScalar(0.8);
-      g.boundingBox = box;
-      g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
-      g.setAttribute('iPos', new THREE.InstancedBufferAttribute(pos, 4));
-      g.setAttribute('iMeta', new THREE.InstancedBufferAttribute(meta, 4));
-      g.instanceCount = k;
-      const mesh = new THREE.Mesh(g, material);
-      mesh.userData.crowdBand = bandIndex;
-      band.parts.push({ mesh, geometry: g, ranks: side.ranks });
-      this.group.add(mesh);
+      for (const [i, slot] of side.slots.entries()) instances.push({ rank: side.ranks[i]!, slot });
     }
+    instances.sort((a, b) => a.rank - b.rank);
+    const k = instances.length;
+    if (k === 0) return;
+    const g = new THREE.InstancedBufferGeometry();
+    g.index = base.index;
+    for (const [name, attr] of Object.entries(base.attributes)) g.setAttribute(name, attr);
+    const pos = new Float32Array(k * 4);
+    const meta = new Float32Array(k * 4);
+    const box = new THREE.Box3();
+    for (let i = 0; i < k; i++) {
+      const { slot } = instances[i]!;
+      pos.set(slot.slice(0, 4), i * 4);
+      meta.set(slot.slice(4, 8), i * 4);
+      box.expandByPoint(new THREE.Vector3(slot[0], slot[1], slot[2]));
+    }
+    // People stand up to ~2.3 m above their seat with arms raised, and lean or reach ~0.8 m.
+    box.max.y += 2.4;
+    box.expandByScalar(0.8);
+    g.boundingBox = box;
+    g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    g.setAttribute('iPos', new THREE.InstancedBufferAttribute(pos, 4));
+    g.setAttribute('iMeta', new THREE.InstancedBufferAttribute(meta, 4));
+    g.instanceCount = k;
+    const mesh = new THREE.Mesh(g, material);
+    mesh.userData.crowdBand = bandIndex;
+    band.parts.push({ mesh, geometry: g, ranks: instances.map(({ rank }) => rank) });
+    this.group.add(mesh);
   }
 
   private setBandVisible(index: number, visible: boolean): void {
@@ -920,6 +934,8 @@ export class Crowd {
   }
 
   setTier(tier: QualityTier): void {
+    if (tier !== this.tier && this.archetypes) this.useArchetypes(this.archetypes, tier);
+    this.tier = tier;
     const counts = CROWD_COUNTS[tier];
     for (const [i, band] of this.bands.entries()) {
       for (const part of band.parts) {

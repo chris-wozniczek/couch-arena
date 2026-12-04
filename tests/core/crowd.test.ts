@@ -32,10 +32,10 @@ describe('arena crowd', () => {
     expect([...limbs].sort()).toEqual([0, 1, 2, 3, 4]);
   });
 
-  it('fills distinct seats, splits each band by side and thins evenly when the tier drops', () => {
+  it('batches each band across sides and thins evenly when the tier drops', () => {
     const crowd = new Crowd(new THREE.Group(), stands, new THREE.UniformNode(0.3) as never);
     const meshes = crowd.group.children as THREE.Mesh<THREE.InstancedBufferGeometry>[];
-    expect(meshes).toHaveLength(12);
+    expect(meshes).toHaveLength(3);
     const band = (i: number) => meshes.filter((m) => m.userData.crowdBand === i);
     const drawn = (i: number) => band(i).reduce((n, m) => n + m.geometry.instanceCount, 0);
     for (let i = 0; i < 3; i++) {
@@ -92,13 +92,38 @@ describe('arena crowd', () => {
         pose: (['seated', 'standing', 'crouch', 'camera'] as const)[i % 4]!,
       })),
     );
+    let meshes = crowd.group.children as THREE.Mesh<THREE.InstancedBufferGeometry>[];
+    expect([0, 1, 2].map((i) => meshes.filter((m) => m.userData.crowdBand === i).length)).toEqual([
+      archetypes.length,
+      archetypes.length,
+      1,
+    ]);
     crowd.setTier('low');
-    const meshes = crowd.group.children as THREE.Mesh<THREE.InstancedBufferGeometry>[];
+    meshes = crowd.group.children as THREE.Mesh<THREE.InstancedBufferGeometry>[];
+    expect([0, 1, 2].map((i) => meshes.filter((m) => m.userData.crowdBand === i).length)).toEqual([
+      archetypes.length,
+      1,
+      1,
+    ]);
+    expect(meshes.find((m) => m.userData.crowdBand === 1)!.geometry.index!.count / 3).toBe(2);
     const drawn = (i: number) =>
       meshes.filter((m) => m.userData.crowdBand === i).reduce((n, m) => n + m.geometry.instanceCount, 0);
     const ringside = () =>
       meshes.filter((m) => m.userData.ringside).reduce((n, m) => n + m.geometry.instanceCount, 0);
     expect([0, 1, 2].map(drawn)).toEqual([...CROWD_COUNTS.low]);
+    expect(ringside()).toBe(24);
+    crowd.setTier('high');
+    meshes = crowd.group.children as THREE.Mesh<THREE.InstancedBufferGeometry>[];
+    expect([0, 1, 2].map((i) => meshes.filter((m) => m.userData.crowdBand === i).length)).toEqual([
+      archetypes.length,
+      archetypes.length,
+      1,
+    ]);
+    expect(
+      [0, 1, 2].map((i) =>
+        meshes.filter((m) => m.userData.crowdBand === i).reduce((n, m) => n + m.geometry.instanceCount, 0),
+      ),
+    ).toEqual([...CROWD_COUNTS.high]);
     expect(ringside()).toBe(24);
   });
 });

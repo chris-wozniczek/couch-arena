@@ -106,7 +106,7 @@ export class World {
     this.arena.loadEnvironment(this.engine.renderer);
     const crowdArchetypes = await loadingCrowd;
     if (crowdArchetypes?.length) {
-      this.arena.crowd.useArchetypes(crowdArchetypes);
+      this.arena.crowd.useArchetypes(crowdArchetypes, this.engine.info.tier);
       this.arena.crowd.addRingside(this.arena.ringsidePeople);
       this.arena.addPhotographerProps();
     }
