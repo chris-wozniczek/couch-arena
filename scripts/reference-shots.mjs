@@ -2,7 +2,7 @@
 /**
  * Reference shots + render benchmark.
  *
- * Renders the same benchmark shots (menu, ringside, apron, boxer close-up, a hit, crowd, KO replay) with a
+ * Renders the same benchmark shots (menu, ringside, apron, boxer close-up, late fight, a hit, crowd, KO replay) with a
  * frozen clock and seeded Math.random, so two builds can be compared pixel for pixel. Each tier also
  * runs the attract-mode demo bout uncapped and records frame times, bytes downloaded and the GPU memory
  * delta reported by nvidia-smi (when present).
@@ -35,7 +35,7 @@ export function resolveChromePath() {
   return undefined;
 }
 
-export const SHOTS = ['menu', 'ringside', 'apron', 'closeup', 'hit', 'crowd', 'replay'];
+export const SHOTS = ['menu', 'ringside', 'apron', 'closeup', 'late', 'hit', 'crowd', 'replay'];
 export const VIEWPORT = { width: 1920, height: 1080 };
 
 function parseArgs(argv) {
@@ -219,7 +219,8 @@ export async function renderShot({ shot }) {
   } else if (shot === 'apron') {
     place(5.6, 0.4, 4, 80);
     look(2.65, -0.25, 2.65);
-  } else if (shot === 'closeup') {
+  } else if (shot === 'closeup' || shot === 'late') {
+    if (shot === 'late') w.opponent.setWear(0.9, { eyeR: 0.85, cheekL: 0.6, mouth: 0.45, eyeL: 0.3 });
     w.opponent.lookAt(new cam.position.constructor(0.25, 1.62, 0.6));
     for (let i = 0; i < 10; i++) step(1 / 60);
     // Framing uses fixed points, not the head bone: the idle pose carries procedural state from the

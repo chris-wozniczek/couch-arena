@@ -18,9 +18,11 @@ import {
   materialColor,
   mix,
   mx_noise_float,
+  normalLocal,
   normalMap,
   normalWorld,
   positionGeometry,
+  positionLocal,
   positionWorld,
   smoothstep as tslSmoothstep,
   uniform,
@@ -157,15 +159,15 @@ export interface HitSpec {
  * eyes, cheekbones, mouth/chin, and ribs.
  */
 const BRUISE_SITES = {
-  eyeL: [0.036, 1.708, 0.078, 0.022],
-  eyeR: [-0.036, 1.708, 0.078, 0.022],
+  eyeL: [0.036, 1.684, 0.078, 0.022],
+  eyeR: [-0.036, 1.684, 0.078, 0.022],
   cheekL: [0.052, 1.668, 0.07, 0.028],
   cheekR: [-0.052, 1.668, 0.07, 0.028],
   mouth: [0, 1.622, 0.088, 0.026],
   ribsL: [0.13, 1.24, 0.08, 0.075],
   ribsR: [-0.13, 1.24, 0.08, 0.075],
 } as const;
-type BruiseSite = keyof typeof BRUISE_SITES;
+export type BruiseSite = keyof typeof BRUISE_SITES;
 const floatUniform = () => uniform(0);
 type FloatUniform = ReturnType<typeof floatUniform>;
 
@@ -406,38 +408,87 @@ export class Boxer {
     m.sheenRoughness = 0.6;
     m.sheenColor = new THREE.Color(0xd08a70);
     const bodySkin = src.name === 'body';
+    if (src.normalMap) poreMap ??= noiseNormalMap(128, 40, 1.9, 21);
+    const p = uniform(bind.clone()).mul(vec4(positionGeometry, 1)).xyz;
+    const grain = mx_noise_float(p.mul(70)).mul(0.35).add(0.75);
+    const wet = mx_noise_float(p.mul(vec3(65, 19, 65)))
+      .mul(0.5)
+      .add(0.5);
+    const beadNoise = mx_noise_float(p.mul(195)).mul(0.5).add(0.5);
+    const beads = tslSmoothstep(0.78, 0.91, beadNoise);
+    const beadBumps = vec2(
+      mx_noise_float(p.mul(195).add(vec3(4.7, 1.3, 2.9))).sub(0.5),
+      mx_noise_float(p.mul(195).add(vec3(1.8, 6.2, 3.7))).sub(0.5),
+    )
+      .mul(beads)
+      .mul(this.sweat)
+      .mul(0.14);
     if (src.normalMap) {
-      poreMap ??= noiseNormalMap(128, 40, 1.9, 21);
       const baked = texture(src.normalMap).rgb;
-      const pores = texture(poreMap, uv().mul(bodySkin ? 27 : 14))
+      const pores = texture(poreMap!, uv().mul(bodySkin ? 27 : 14))
         .rg.sub(0.5)
         .mul(0.22);
       const scale = bodySkin ? 1.14 : 0.94;
       m.normalNode = normalMap(
-        vec3(baked.rg.add(pores).clamp(0, 1), baked.b),
+        vec3(baked.rg.add(pores).add(beadBumps).clamp(0, 1), baked.b),
         vec2(src.normalScale.x * scale, src.normalScale.y * scale),
       );
     }
-    const p = uniform(bind.clone()).mul(vec4(positionGeometry, 1)).xyz;
-    const grain = mx_noise_float(p.mul(70)).mul(0.35).add(0.75);
     let redness: THREE.Node<'float'> = float(0);
     let purple: THREE.Node<'float'> = float(0);
+    let swelling: THREE.Node<'float'> = float(0);
     for (const k of Object.keys(BRUISE_SITES) as BruiseSite[]) {
       const [x, y, z, r] = BRUISE_SITES[k];
       const u = this.bruise[k];
       const body = k.startsWith('ribs');
       if (body !== (src.name === 'body')) continue;
-      const d = p.sub(vec3(x, body ? pelvis.y + y - 0.95 : head.y + y - 1.6, head.z + z + 0.017));
-      const mask = exp(d.dot(d).div(-r * r)).mul(grain);
+      const site = vec3(x, body ? pelvis.y + y - 0.95 : head.y + y - 1.6, head.z + z + 0.017);
+      const d = p.sub(site);
+      const mask = body
+        ? exp(d.dot(d).div(-r * r)).mul(grain)
+        : exp(
+            d.x
+              .mul(d.x)
+              .add(d.y.mul(d.y))
+              .div(-r * r * 1.65),
+          )
+            .mul(tslSmoothstep(site.z.sub(r * 3), site.z.sub(r * 0.6), p.z))
+            .mul(grain);
       redness = redness.add(mask.mul(u.min(0.5).mul(2)));
-      purple = purple.add(mask.mul(tslSmoothstep(0.35, 1, u)));
+      const purpleSite = mask.mul(tslSmoothstep(0.35, 1, u));
+      purple = purple.add(purpleSite);
+      if (!body && (k.startsWith('eye') || k.startsWith('cheek'))) swelling = swelling.add(purpleSite);
     }
+    const faceY = p.y.sub(head.y);
+    const torsoY = p.y.sub(pelvis.y);
+    const streakNoise = mx_noise_float(vec3(p.x.mul(86), p.y.mul(1.6), p.z.mul(86)))
+      .mul(0.5)
+      .add(0.5);
+    const streaks = tslSmoothstep(0.68, 0.83, streakNoise);
+    const front = tslSmoothstep(
+      (bodySkin ? pelvis.z : head.z) + 0.04,
+      (bodySkin ? pelvis.z : head.z) + 0.11,
+      p.z,
+    );
+    const faceRuns = streaks
+      .mul(tslSmoothstep(0.015, 0.075, faceY))
+      .mul(float(1).sub(tslSmoothstep(0.15, 0.23, faceY)))
+      .mul(tslSmoothstep(0.035, 0.065, p.x.sub(head.x).abs()))
+      .mul(float(1).sub(tslSmoothstep(0.11, 0.14, p.x.sub(head.x).abs())))
+      .mul(front);
+    const chestRuns = streaks
+      .mul(tslSmoothstep(0.22, 0.34, torsoY))
+      .mul(float(1).sub(tslSmoothstep(0.57, 0.72, torsoY)))
+      .mul(front);
+    const sweatRuns = bodySkin ? chestRuns : faceRuns;
     const base = materialColor.rgb;
-    // Warm the skin slightly (blood under the surface) and deepen it where sweat collects.
+    // Warm the skin slightly (blood under the surface); sweat darkens the skin and gathers in runs.
     const tone = mx_noise_float(p.mul(16)).mul(0.5).add(0.5);
-    const skin = base.mul(mix(vec3(0.91, 0.85, 0.84), vec3(1.13, 1.06, 1.01), tone));
+    const skin = base
+      .mul(mix(vec3(0.91, 0.85, 0.84), vec3(1.13, 1.06, 1.01), tone))
+      .mul(float(1).sub(this.sweat.mul(wet.mul(0.035).add(sweatRuns.mul(0.12))).clamp(0, 0.18)));
     const red = mix(skin, skin.mul(vec3(1.05, 0.55, 0.5)), redness.clamp(0, 1).mul(0.75));
-    const bruised = mix(red, skin.mul(vec3(0.42, 0.26, 0.36)), purple.clamp(0, 1).mul(0.8));
+    const bruised = mix(red, skin.mul(vec3(0.58, 0.36, 0.5)), purple.clamp(0, 1).mul(0.86));
     m.colorNode = bruised;
     // Subsurface scattering (wrap-around translucency): blood-red light bleeds past the terminator and
     // glows through thin edges (ears, nostrils, knuckles) when the rim lights are behind the fighter.
@@ -447,14 +498,21 @@ export class Boxer {
     m.thicknessAttenuationNode = float(0.1);
     m.thicknessPowerNode = float(4);
     m.thicknessScaleNode = float(1.2);
-    const wet = mx_noise_float(p.mul(vec3(65, 19, 65)))
-      .mul(0.5)
-      .add(0.5);
-    const beads = tslSmoothstep(0.52, 0.79, mx_noise_float(p.mul(195)).mul(0.5).add(0.5));
-    m.specularIntensityNode = wet.mul(0.26).add(0.36);
-    m.roughnessNode = wet.mul(0.17).add(0.48).sub(this.sweat.mul(0.08));
+    if (!bodySkin) {
+      m.positionNode = positionLocal.add(normalLocal.normalize().mul(swelling.clamp(0, 1).mul(0.004)));
+    }
+    m.specularIntensityNode = wet.mul(0.26).add(beads.mul(this.sweat).mul(0.32)).add(0.36);
+    m.roughnessNode = wet
+      .mul(0.17)
+      .add(0.48)
+      .sub(this.sweat.mul(0.08))
+      .sub(beads.mul(this.sweat).mul(0.16))
+      .clamp(0.16, 0.8);
     m.clearcoatNode = this.sweat.mul(wet.mul(0.48).add(beads.mul(0.42)).add(0.22)).clamp(0, 1);
-    m.clearcoatRoughnessNode = float(0.3).sub(this.sweat.mul(0.12));
+    m.clearcoatRoughnessNode = float(0.3)
+      .sub(this.sweat.mul(0.12))
+      .sub(beads.mul(this.sweat).mul(0.1))
+      .clamp(0.045, 0.4);
     const rim = cameraPosition.sub(positionWorld).normalize().dot(normalWorld).clamp(0, 1).oneMinus().pow(3);
     m.emissiveNode = bruised.mul(vec3(0.085, 0.029, 0.017)).mul(rim);
     return m;
@@ -484,6 +542,14 @@ export class Boxer {
     this.current?.fadeOut(0.3);
     this.current = null;
     this.play('Idle_Loop', 0.3);
+  }
+
+  setWear(sweat: number, bruises: Partial<Record<BruiseSite, number>>): void {
+    this.sweat.value = Number.isFinite(sweat) ? THREE.MathUtils.clamp(sweat, 0, 1) : 0;
+    for (const site of Object.keys(BRUISE_SITES) as BruiseSite[]) {
+      const amount = bruises[site] ?? 0;
+      this.bruise[site].value = Number.isFinite(amount) ? THREE.MathUtils.clamp(amount, 0, 1) : 0;
+    }
   }
 
   /** Serializes the full visual state (bones + gloves) for KO replays. */
