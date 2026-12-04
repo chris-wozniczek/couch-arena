@@ -353,7 +353,7 @@ export class Boxer {
       }
     });
     if (!body) throw new Error('MetaHuman body mesh is missing');
-    addBoxingKit(fighter, this.rig.bones, opts.trunkTint, body);
+    addBoxingKit(fighter, this.rig.bones, opts.trunkTint, body, opts.fighter === 0 ? 'VOLKOV' : 'REYES');
     this.mixer = new THREE.AnimationMixer(this.model);
     for (const [name, clip] of assets.clips) this.actions.set(name, this.mixer.clipAction(clip));
     const idle = this.actions.get('Idle_Loop');
@@ -404,9 +404,9 @@ export class Boxer {
     m.roughness = src.roughness;
     m.metalness = src.metalness;
     m.color.set(0xffffff);
-    m.sheen = 0.12;
-    m.sheenRoughness = 0.6;
-    m.sheenColor = new THREE.Color(0xd08a70);
+    m.sheen = 0.06;
+    m.sheenRoughness = 0.68;
+    m.sheenColor = new THREE.Color(0xc9a28f);
     const bodySkin = src.name === 'body';
     if (src.normalMap) poreMap ??= noiseNormalMap(128, 40, 1.9, 21);
     const p = uniform(bind.clone()).mul(vec4(positionGeometry, 1)).xyz;
@@ -485,36 +485,46 @@ export class Boxer {
     // Warm the skin slightly (blood under the surface); sweat darkens the skin and gathers in runs.
     const tone = mx_noise_float(p.mul(16)).mul(0.5).add(0.5);
     const skin = base
-      .mul(mix(vec3(0.91, 0.85, 0.84), vec3(1.13, 1.06, 1.01), tone))
+      .mul(mix(vec3(0.95, 0.64, 0.78), vec3(1.04, 0.74, 0.88), tone))
       .mul(float(1).sub(this.sweat.mul(wet.mul(0.035).add(sweatRuns.mul(0.12))).clamp(0, 0.18)));
     const red = mix(skin, skin.mul(vec3(1.05, 0.55, 0.5)), redness.clamp(0, 1).mul(0.75));
     const bruised = mix(red, skin.mul(vec3(0.58, 0.36, 0.5)), purple.clamp(0, 1).mul(0.86));
     m.colorNode = bruised;
     // Subsurface scattering (wrap-around translucency): blood-red light bleeds past the terminator and
     // glows through thin edges (ears, nostrils, knuckles) when the rim lights are behind the fighter.
-    m.thicknessColorNode = bruised.mul(vec3(1.0, 0.3, 0.18));
-    m.thicknessDistortionNode = float(0.2);
+    m.thicknessColorNode = bruised.mul(vec3(0.82, 0.57, 0.5));
+    m.thicknessDistortionNode = float(0.08);
     m.thicknessAmbientNode = float(0);
-    m.thicknessAttenuationNode = float(0.1);
-    m.thicknessPowerNode = float(4);
-    m.thicknessScaleNode = float(1.2);
+    m.thicknessAttenuationNode = float(0.18);
+    m.thicknessPowerNode = float(3.5);
+    m.thicknessScaleNode = float(0.35);
     if (!bodySkin) {
       m.positionNode = positionLocal.add(normalLocal.normalize().mul(swelling.clamp(0, 1).mul(0.004)));
     }
-    m.specularIntensityNode = wet.mul(0.26).add(beads.mul(this.sweat).mul(0.32)).add(0.36);
-    m.roughnessNode = wet
+    const facing = normalWorld.y.clamp(0, 1);
+    const topFacing = facing.pow(8);
+    const sheenFacing = tslSmoothstep(0.12, 0.65, facing);
+    const roughness = wet
       .mul(0.17)
       .add(0.48)
       .sub(this.sweat.mul(0.08))
       .sub(beads.mul(this.sweat).mul(0.16))
       .clamp(0.16, 0.8);
-    m.clearcoatNode = this.sweat.mul(wet.mul(0.48).add(beads.mul(0.42)).add(0.22)).clamp(0, 1);
-    m.clearcoatRoughnessNode = float(0.3)
-      .sub(this.sweat.mul(0.12))
-      .sub(beads.mul(this.sweat).mul(0.1))
-      .clamp(0.045, 0.4);
+    m.specularIntensityNode = float(0.32)
+      .add(wet.mul(0.14))
+      .add(beads.mul(this.sweat).mul(0.3))
+      .add(sheenFacing.mul(1.15));
+    m.roughnessNode = mix(roughness, float(0.2), sheenFacing).clamp(0.14, 0.8);
+    m.clearcoatNode = topFacing
+      .mul(0.92)
+      .add(this.sweat.mul(wet.mul(0.3).add(beads.mul(0.34)).add(0.08)))
+      .clamp(0, 1);
+    m.clearcoatRoughnessNode = mix(float(0.28), float(0.025), topFacing)
+      .sub(this.sweat.mul(0.06))
+      .sub(beads.mul(this.sweat).mul(0.08))
+      .clamp(0.025, 0.38);
     const rim = cameraPosition.sub(positionWorld).normalize().dot(normalWorld).clamp(0, 1).oneMinus().pow(3);
-    m.emissiveNode = bruised.mul(vec3(0.085, 0.029, 0.017)).mul(rim);
+    m.emissiveNode = bruised.mul(vec3(0.028, 0.016, 0.012)).mul(rim);
     return m;
   }
 

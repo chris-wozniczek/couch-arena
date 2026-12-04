@@ -34,11 +34,45 @@ const satin = new THREE.MeshPhysicalNodeMaterial({
   satin.roughnessNode = materialRoughness.mul(crinkle.mul(0.18).add(1));
 }
 
+const waistbandTextures = new Map<string, THREE.CanvasTexture>();
+
+function waistbandTexture(name: string): THREE.CanvasTexture | null {
+  let texture = waistbandTextures.get(name);
+  if (texture) return texture;
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 256;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Could not create waistband lettering texture');
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.font = '900 142px Arial, sans-serif';
+  context.lineJoin = 'round';
+  context.lineWidth = 12;
+  context.strokeStyle = '#20212a';
+  context.fillStyle = '#f4f0e8';
+  for (let i = 0; i < 4; i++) {
+    const center = ((i + 0.5) * canvas.width) / 4;
+    context.strokeText(name, center, canvas.height / 2, canvas.width * 0.22);
+    context.fillText(name, center, canvas.height / 2, canvas.width * 0.22);
+  }
+  texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.anisotropy = 16;
+  waistbandTextures.set(name, texture);
+  return texture;
+}
+
 type ClothVertex = {
   position: THREE.Vector3;
   normal: THREE.Vector3;
   height: number;
   lateral: number;
+  depth: number;
   skin: Map<number, number>;
 };
 
@@ -58,13 +92,19 @@ function clipRow(vertices: ClothVertex[], height: number, keepAbove: boolean): C
       normal: a.normal.clone().lerp(b.normal, t),
       height,
       lateral: THREE.MathUtils.lerp(a.lateral, b.lateral, t),
+      depth: THREE.MathUtils.lerp(a.depth, b.depth, t),
       skin,
     });
   }
   return result;
 }
 
-function addTrunks(body: THREE.SkinnedMesh, bones: Record<string, THREE.Bone>, tint: number): void {
+function addTrunks(
+  body: THREE.SkinnedMesh,
+  bones: Record<string, THREE.Bone>,
+  tint: number,
+  name: string,
+): void {
   const pelvis = bones['pelvis']!.getWorldPosition(new THREE.Vector3());
   const thigh = bones['thigh_l']!.getWorldPosition(new THREE.Vector3());
   const knee = bones['calf_l']!.getWorldPosition(new THREE.Vector3());
@@ -72,12 +112,17 @@ function addTrunks(body: THREE.SkinnedMesh, bones: Record<string, THREE.Bone>, t
   const trim = new THREE.Color(length < 0.45 ? 0xe3e1ec : 0xe5bd70);
   const fabric = new THREE.Color(tint);
   const band = new THREE.Color(0x272833).lerp(fabric, 0.3);
+  const bandHeight = 0.09 / length;
+  const bandCenter = 0.2375;
+  const bandBottom = bandCenter - bandHeight / 2;
+  const bandTop = bandCenter + bandHeight / 2;
+  const trimHeight = 0.012 / length;
   const rows = [
     [-0.56, -0.53, trim],
-    [-0.53, 0.15, fabric],
-    [0.15, 0.175, trim],
-    [0.175, 0.3, band],
-    [0.3, 0.325, trim],
+    [-0.53, bandBottom - trimHeight, fabric],
+    [bandBottom - trimHeight, bandBottom, trim],
+    [bandBottom, bandTop, band],
+    [bandTop, bandTop + trimHeight, trim],
   ] as const;
   const { position, normal, skinIndex, skinWeight } = body.geometry.attributes;
   const index = body.geometry.index!;
@@ -94,6 +139,7 @@ function addTrunks(body: THREE.SkinnedMesh, bones: Record<string, THREE.Bone>, t
       normal: new THREE.Vector3().fromBufferAttribute(normal!, i),
       height: rest.y / length,
       lateral: rest.x / length,
+      depth: rest.z / length,
       skin,
     };
   });
@@ -103,6 +149,11 @@ function addTrunks(body: THREE.SkinnedMesh, bones: Record<string, THREE.Bone>, t
   const colors: number[] = [];
   const joints: number[] = [];
   const weights: number[] = [];
+  const namePositions: number[] = [];
+  const nameNormals: number[] = [];
+  const nameUvs: number[] = [];
+  const nameJoints: number[] = [];
+  const nameWeights: number[] = [];
   const color = new THREE.Color();
   const p = new THREE.Vector3();
   const n = new THREE.Vector3();
@@ -126,6 +177,18 @@ function addTrunks(body: THREE.SkinnedMesh, bones: Record<string, THREE.Bone>, t
     for (let j = 0; j < 4; j++) {
       joints.push(influence[j]?.[0] ?? 0);
       weights.push((influence[j]?.[1] ?? 0) / sum);
+    }
+    if (base === band) {
+      namePositions.push(p.x + n.x * 0.0015, p.y + n.y * 0.0015, p.z + n.z * 0.0015);
+      nameNormals.push(n.x, n.y, n.z);
+      nameUvs.push(
+        Math.atan2(v.lateral, v.depth) / (Math.PI * 2) + 0.5,
+        THREE.MathUtils.clamp((v.height - bandBottom) / (bandTop - bandBottom), 0, 1),
+      );
+      for (let j = 0; j < 4; j++) {
+        nameJoints.push(influence[j]?.[0] ?? 0);
+        nameWeights.push((influence[j]?.[1] ?? 0) / sum);
+      }
     }
   };
 
@@ -156,6 +219,31 @@ function addTrunks(body: THREE.SkinnedMesh, bones: Record<string, THREE.Bone>, t
   trunks.frustumCulled = false;
   trunks.castShadow = true;
   trunks.receiveShadow = true;
+  const texture = waistbandTexture(name);
+  if (texture) {
+    const nameGeometry = new THREE.BufferGeometry();
+    nameGeometry.setAttribute('position', new THREE.Float32BufferAttribute(namePositions, 3));
+    nameGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(nameNormals, 3));
+    nameGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(nameUvs, 2));
+    nameGeometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(nameJoints, 4));
+    nameGeometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(nameWeights, 4));
+    const nameMaterial = new THREE.MeshStandardMaterial({
+      map: texture,
+      transparent: true,
+      alphaTest: 0.04,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      roughness: 0.86,
+      side: THREE.DoubleSide,
+    });
+    const lettering = new THREE.SkinnedMesh(nameGeometry, nameMaterial);
+    lettering.name = `${name} waistband lettering`;
+    body.add(lettering);
+    lettering.bind(body.skeleton, body.bindMatrix);
+    lettering.frustumCulled = false;
+    lettering.renderOrder = 1;
+  }
 }
 
 const oval = (r: [number, number, number], p: [number, number, number]) =>
@@ -186,8 +274,9 @@ export function addBoxingKit(
   bones: Record<string, THREE.Bone>,
   tint: number,
   body: THREE.SkinnedMesh,
+  name = tint === 0xa91e37 ? 'VOLKOV' : 'REYES',
 ): void {
-  addTrunks(body, bones, tint);
+  addTrunks(body, bones, tint, name);
   const trim = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.54 });
   for (const side of ['l', 'r']) {
     const foot = bones[`foot_${side}`]!;

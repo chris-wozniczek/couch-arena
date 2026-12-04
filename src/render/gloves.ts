@@ -170,8 +170,79 @@ export function leatherMaterial(color: number): THREE.MeshPhysicalNodeMaterial {
   return m;
 }
 
-const wrapMaterial = new THREE.MeshStandardMaterial({ color: 0xc8bdae, roughness: 0.92 });
+const wrapMaterial = new THREE.MeshStandardMaterial({ color: 0xf2efe7, roughness: 0.92 });
 const gloveMaterials = new Map<number, THREE.Material[]>();
+const gloveLogoGeometry = new THREE.PlaneGeometry(0.074, 0.022);
+gloveLogoGeometry.rotateZ(Math.PI);
+gloveLogoGeometry.rotateX(-Math.PI / 2);
+const firstPersonGloveLogoGeometry = new THREE.PlaneGeometry(0.074, 0.022);
+let gloveLogoTexture: THREE.CanvasTexture | undefined;
+let gloveLogoMaterial: THREE.MeshStandardMaterial | undefined;
+
+function logoTexture(): THREE.CanvasTexture | null {
+  if (gloveLogoTexture) return gloveLogoTexture;
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Could not create glove lettering texture');
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.font = '900 82px Arial, sans-serif';
+  context.lineJoin = 'round';
+  context.lineWidth = 8;
+  context.strokeStyle = '#182033';
+  context.fillStyle = '#f8f4ec';
+  context.strokeText('KESTREL', canvas.width / 2, canvas.height / 2, canvas.width * 0.94);
+  context.fillText('KESTREL', canvas.width / 2, canvas.height / 2, canvas.width * 0.94);
+  gloveLogoTexture = new THREE.CanvasTexture(canvas);
+  gloveLogoTexture.colorSpace = THREE.SRGBColorSpace;
+  gloveLogoTexture.anisotropy = 8;
+  return gloveLogoTexture;
+}
+
+function printedLogoMaterial(): THREE.MeshStandardMaterial | null {
+  const texture = logoTexture();
+  if (!texture) return null;
+  gloveLogoMaterial ??= new THREE.MeshStandardMaterial({
+    map: texture,
+    transparent: true,
+    alphaTest: 0.04,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    roughness: 0.88,
+    side: THREE.DoubleSide,
+  });
+  return gloveLogoMaterial;
+}
+
+export function makeFirstPersonGloveLogo(color: number): THREE.Group | null {
+  const logoMaterial = printedLogoMaterial();
+  if (!logoMaterial) return null;
+  const logo = new THREE.Group();
+  logo.name = 'First-person KESTREL glove logo';
+  const patch = new THREE.Mesh(
+    firstPersonGloveLogoGeometry,
+    new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.92,
+      depthTest: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  patch.renderOrder = 1;
+  const letteringMaterial = logoMaterial.clone();
+  letteringMaterial.depthTest = false;
+  const lettering = new THREE.Mesh(firstPersonGloveLogoGeometry, letteringMaterial);
+  lettering.position.z = 0.001;
+  lettering.renderOrder = 2;
+  logo.add(patch, lettering);
+  return logo;
+}
 
 export function makeGlove(color: number, left: boolean): THREE.Mesh {
   let materials = gloveMaterials.get(color);
@@ -185,6 +256,17 @@ export function makeGlove(color: number, left: boolean): THREE.Mesh {
   }
   const mesh = new THREE.Mesh(gloveGeometry(), materials);
   if (!left) mesh.scale.x = -1;
+  const logoMaterial = printedLogoMaterial();
+  if (logoMaterial) {
+    const addLogo = (geometry: THREE.BufferGeometry, y: number) => {
+      const logo = new THREE.Mesh(geometry, logoMaterial);
+      logo.position.set(0, y, -0.074);
+      if (!left) logo.scale.x = -1;
+      logo.renderOrder = 1;
+      mesh.add(logo);
+    };
+    addLogo(gloveLogoGeometry, 0.052);
+  }
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
