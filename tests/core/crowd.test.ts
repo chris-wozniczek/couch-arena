@@ -62,6 +62,25 @@ describe('arena crowd', () => {
     }
   });
 
+  it('uses the actual row index when stand distances are nonuniform', () => {
+    const nonuniformStands = {
+      rows: 14,
+      dist: (r: number) => 6.2 + r * 0.9 + (r === 1 ? 0.5 : 0),
+      seat: (r: number) => -0.65 + r * 0.42,
+    };
+    const crowd = new Crowd(new THREE.Group(), nonuniformStands, new THREE.UniformNode(0.3) as never);
+    const near = crowd.group.children.filter(
+      (mesh) => mesh.userData.crowdBand === 0,
+    ) as THREE.Mesh<THREE.InstancedBufferGeometry>[];
+    const heights = new Set(
+      near.flatMap((mesh) => {
+        const pos = mesh.geometry.getAttribute('iPos');
+        return Array.from({ length: pos.count }, (_, i) => pos.getY(i).toFixed(2));
+      }),
+    );
+    expect([...heights].sort()).toEqual(['-0.23', '-0.65', '0.19']);
+  });
+
   it('mirrors the shader hash on the CPU (impostor cells cover every hair style)', () => {
     const h = Array.from({ length: 2000 }, (_, i) => cpuRand(i / 2000, 6));
     expect(Math.min(...h)).toBeGreaterThanOrEqual(0);

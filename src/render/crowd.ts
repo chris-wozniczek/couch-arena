@@ -246,7 +246,7 @@ export class Crowd {
     private readonly stands: Stands,
     private readonly excitement: THREE.UniformNode<'float', number>,
   ) {
-    this.bandSlots = BANDS.map(([from, to]) => this.slots(from, to));
+    this.bandSlots = BANDS.map(([from, to], i) => this.slots(from, to, CROWD_COUNTS.high[i]!));
     const max = CROWD_COUNTS.high;
     this.addBand(personGeometry(true), this.bandSlots[0]!, max[0], this.bodyMaterial());
     this.addBand(personGeometry(false), this.bandSlots[1]!, max[1], this.bodyMaterial());
@@ -355,25 +355,40 @@ export class Crowd {
     }
   }
 
-  /** Every seat in rows [from, to), shuffled so lower tiers thin the crowd evenly. */
-  private slots(from: number, to: number): number[][] {
+  /** Seats are spread evenly along each row so every tier covers the same footprint. */
+  private slots(from: number, to: number, count: number): number[][] {
     let s = 7 + from;
     const rng = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
     const out: number[][] = [];
+    const groups: Array<{ row: number; distance: number; side: number; seats: number; remainder: number }> =
+      [];
     for (let r = from; r < to; r++) {
       const d = this.stands.dist(r);
-      for (let side = 0; side < 4; side++) {
-        const a = (side * Math.PI) / 2;
-        for (let along = -d + 0.35; along <= d - 0.35; along += 0.56) {
-          if (Math.abs(Math.abs(along) - d * 0.48) < 0.34 || Math.abs(along) < 0.46) continue;
-          const x = Math.sin(a) * d + Math.cos(a) * along;
-          const z = Math.cos(a) * d - Math.sin(a) * along;
-          const yaw = a + Math.PI + (rng() - 0.5) * 0.5;
-          const scale = 0.9 + rng() * 0.2;
-          const height = 0.9 + rng() * 0.18;
-          const delay = (d - this.stands.dist(0)) * 0.035 + rng() * 0.22;
-          out.push([x + (rng() - 0.5) * 0.08, this.stands.seat(r), z, yaw, scale, height, rng(), delay]);
-        }
+      for (let side = 0; side < 4; side++) groups.push({ row: r, distance: d, side, seats: 0, remainder: 0 });
+    }
+    const totalLength = groups.reduce((sum, group) => sum + 2 * group.distance - 0.7, 0);
+    let allocated = 0;
+    for (const group of groups) {
+      const exact = (count * (2 * group.distance - 0.7)) / totalLength;
+      group.seats = Math.floor(exact);
+      group.remainder = exact - group.seats;
+      allocated += group.seats;
+    }
+    groups.sort((a, b) => b.remainder - a.remainder);
+    for (let i = 0; i < count - allocated; i++) groups[i]!.seats++;
+    for (const group of groups) {
+      const { row, distance: d, side, seats } = group;
+      const a = (side * Math.PI) / 2;
+      const spacing = (2 * d - 0.7) / seats;
+      for (let i = 0; i < seats; i++) {
+        const along = -d + 0.35 + (i + 0.5) * spacing;
+        const x = Math.sin(a) * d + Math.cos(a) * along;
+        const z = Math.cos(a) * d - Math.sin(a) * along;
+        const yaw = a + Math.PI + (rng() - 0.5) * 0.5;
+        const scale = 0.9 + rng() * 0.2;
+        const height = 0.9 + rng() * 0.18;
+        const delay = (d - this.stands.dist(0)) * 0.035 + rng() * 0.22;
+        out.push([x + (rng() - 0.5) * 0.08, this.stands.seat(row), z, yaw, scale, height, rng(), delay]);
       }
     }
     for (let i = out.length - 1; i > 0; i--) {
@@ -451,24 +466,28 @@ export class Crowd {
     for (const part of this.bands[index]!.parts) part.mesh.visible = visible;
   }
 
-  /** 0..1 envelope of this person's reaction to the latest hit (staggered outwards from the ring). */
+  /** 0..1 response wave from hits and high excitement, staggered outwards from the ring. */
   private reaction(seed: F, delay: F): F {
     const t = this.clock.sub(this.hitAt).sub(delay);
     const joins = step(rand(seed, 3), this.hitStrength.mul(0.75).add(this.excitement.mul(0.2)));
-    return smoothstep(0, 0.22, t)
+    const hitWave = smoothstep(0, 0.22, t)
       .mul(smoothstep(2.6, 1.1, t))
       .mul(joins) as F;
+    const excitementWave = smoothstep(0.55, 0.9, this.excitement)
+      .mul(step(rand(seed, 31), 0.58))
+      .mul(smoothstep(0.45, 0.86, sin(this.clock.sub(delay).mul(1.8)).mul(0.5).add(0.5)));
+    return hitWave.max(excitementWave) as F;
   }
 
   private pose(seed: F, react: F, clock: F, excitement: F): Pose {
     const h = rand(seed, 1);
     const t = clock.add(rand(seed, 2).mul(50));
     // Idle: forearms on the thighs, occasional clapping as excitement builds.
-    const clapper = step(rand(seed, 4), excitement.mul(0.55));
+    const clapper = step(rand(seed, 4), excitement.mul(0.3));
     const clap = sin(t.mul(17)).mul(0.5).add(0.5);
-    const idleArm = mix(float(0.22), float(1.05), clapper);
-    const idleElbow = mix(float(1.25), float(0.55), clapper);
-    const idleSpread = mix(float(0.04), float(-0.2).add(clap.mul(0.13)), clapper);
+    const idleArm = mix(float(0.18), float(0.82), clapper);
+    const idleElbow = mix(float(1.35), float(0.72), clapper);
+    const idleSpread = mix(float(0.03), float(-0.16).add(clap.mul(0.12)), clapper);
     // Reactions: 60% both arms up, 40% a one-armed fist pump; most of them stand up.
     const both = step(h, 0.6);
     const pump = sin(t.mul(13)).mul(0.3);
@@ -655,7 +674,7 @@ export class Crowd {
   }
 
   /**
-   * Dim, warm stand lighting falling off up the banks (matches the arena's spill), plus a faint cool
+   * Dim, warm stand lighting falling off up the banks (matches the arena's spill), plus a soft warm
    * house-light wash on the upper rows so the back of the stands reads as people, not black.
    */
   private shade(albedo: V3, material: THREE.MeshStandardNodeMaterial) {
@@ -663,7 +682,7 @@ export class Crowd {
     const falloff = float(1).sub(y.add(1.1).div(5.8).clamp(0, 0.72));
     material.colorNode = albedo.mul(falloff);
     const spill = albedo
-      .mul(vec3(0.42, 0.11, 0.061))
+      .mul(vec3(0.5, 0.12, 0.055))
       .mul(falloff.mul(falloff))
       .mul(
         sin(positionWorld.x.mul(0.55).add(positionWorld.z.mul(0.66)))
@@ -677,10 +696,10 @@ export class Crowd {
       .add(0.65)
       .clamp(0.2, 1.2);
     const house = albedo
-      .mul(vec3(0.07, 0.068, 0.095))
+      .mul(vec3(0.22, 0.11, 0.06))
       .mul(smoothstep(0.8, 3.6, y))
       .mul(pool);
-    material.emissiveNode = spill.add(house);
+    material.emissiveNode = spill.add(house).mul(vec3(6, 14, 10));
   }
 
   private bodyMaterial(bake = false): THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial {
