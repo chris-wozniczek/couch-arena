@@ -343,6 +343,10 @@ export class World {
     this.arena.setTier(this.engine.info.tier);
     const mode = this.replaying ? (this.replayOverhead ? 'overhead' : 'replay') : this.cameraMode;
     this.arena.setRefereeVisible(mode !== 'firstPerson');
+    this.engine.fx.broadcastLens.value =
+      mode === 'side' || mode === 'corner' || mode === 'replay' || mode === 'wide' || mode === 'orbit'
+        ? 1
+        : 0;
     const cut = (mode === 'replay' || mode === 'overhead' || mode === 'wide') && this.lastCameraMode !== mode;
     if (this.lastCameraMode !== mode) {
       this.cutFrame = true;

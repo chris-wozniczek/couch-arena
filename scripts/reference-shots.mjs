@@ -169,6 +169,7 @@ export async function renderShot({ shot }) {
     else w.arena.prepareShadows();
   };
   const fx = w.engine.fx;
+  fx.broadcastLens.value = ['menu', 'ringside', 'broadcast', 'replay', 'wide'].includes(shot) ? 1 : 0;
   fx.blur.value = fx.flash.value = fx.damage.value = fx.dofAmount.value = 0;
   w.engine.setDof(false);
   w.engine.setMotionBlur(false);

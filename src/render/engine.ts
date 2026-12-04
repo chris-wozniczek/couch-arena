@@ -16,8 +16,10 @@ import {
   velocity,
   uniform,
   vec3,
+  vec2,
   vec4,
   float,
+  length,
   screenUV,
   sample,
   packNormalToRGB,
@@ -92,6 +94,8 @@ export class Engine {
     flash: uniform(0),
     damage: uniform(0),
     saturation: uniform(1.1),
+    broadcastLens: uniform(0),
+    resolution: uniform(new THREE.Vector2(1920, 1080)),
     exposure: uniform(1),
     vignette: uniform(0.35),
     /** Scene-referred contrast strength around 0.18 mid-grey (0 = plain AgX). */
@@ -195,11 +199,26 @@ export class Engine {
     // Threshold above skin/glove specular so only true HDR emitters (flashes, bulbs, lenses, LEDs) bloom.
     const glow = enhanced ? bloom(color, 0.16, 0.26, 2.5) : null;
     this.bloomPass = glow;
+    const glowTexture = glow
+      ? (glow as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode()
+      : null;
+    const streak = glowTexture
+      ? sample((uv) => {
+          const step = float(20).div(fx.resolution.x);
+          const offset = vec2(step, 0);
+          const center = glowTexture.sample(uv).rgb.mul(0.5);
+          const sides = glowTexture
+            .sample(uv.add(offset))
+            .rgb.add(glowTexture.sample(uv.sub(offset)).rgb)
+            .mul(0.25);
+          return vec4(center.add(sides).mul(fx.broadcastLens.mul(0.12)), 0);
+        })
+      : null;
     const lit =
-      aoPass && glow
+      aoPass && glow && streak
         ? vec4(color)
             .mul(mix(1, aoPass.getTextureNode().sample(screenUV).r, 0.64))
-            .add(glow)
+            .add(glow.add(streak))
         : color;
     // TRAA jitters the camera and resolves against reprojected history (also smooths GTAO noise).
     const aa = hasTemporalAA(this.info.tier)
@@ -207,7 +226,25 @@ export class Engine {
       : null;
     // The TRAA typings omit getTextureNode(); motion blur needs a sampleable texture.
     const resolved = aa ? (aa as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode() : lit;
-    const blurred = motionBlur(resolved, velocityTex.mul(fx.blur), float(12));
+    const resolvedTexture = resolved as THREE.TextureNode;
+    const chromatic = enhanced
+      ? sample((uv) => {
+          const radial = uv.sub(vec2(0.5)).mul(fx.resolution);
+          const distance = length(radial);
+          const cornerRadius = length(fx.resolution.mul(0.5));
+          const edge = distance.div(cornerRadius).clamp(0, 1).pow(2);
+          const offset = radial
+            .div(max(distance, float(1)))
+            .mul(edge)
+            .mul(0.72)
+            .mul(fx.broadcastLens)
+            .div(fx.resolution);
+          const red = resolvedTexture.sample(uv.add(offset));
+          const blue = resolvedTexture.sample(uv.sub(offset));
+          return vec4(red.r, red.g.add(blue.g).mul(0.5), blue.b, red.a);
+        })
+      : resolved;
+    const blurred = motionBlur(chromatic, velocityTex.mul(fx.blur), float(12));
     const dofNode = dof(blurred, scenePass.getViewZNode(), fx.focus, float(0.9), fx.dofAmount);
 
     const exposure = new AutoExposure(scenePass.getTexture('output'));
@@ -307,6 +344,7 @@ export class Engine {
     const ratio = renderPixelRatio(this.info.tier, window.devicePixelRatio, w, h);
     if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
+    this.fx.resolution.value.copy(this.renderer.getDrawingBufferSize(new THREE.Vector2()));
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
