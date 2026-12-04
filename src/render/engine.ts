@@ -77,7 +77,7 @@ export class Engine {
     focus: uniform(1.2),
     flash: uniform(0),
     damage: uniform(0),
-    saturation: uniform(1.05),
+    saturation: uniform(1.22),
     exposure: uniform(1),
     vignette: uniform(0.35),
     /** Scene-referred contrast strength around 0.18 mid-grey (0 = plain AgX). */

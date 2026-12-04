@@ -35,7 +35,7 @@ export function resolveChromePath() {
   return undefined;
 }
 
-export const SHOTS = ['menu', 'ringside', 'apron', 'closeup', 'late', 'hit', 'crowd', 'replay'];
+export const SHOTS = ['menu', 'ringside', 'broadcast', 'apron', 'closeup', 'late', 'hit', 'crowd', 'replay'];
 export const VIEWPORT = { width: 1920, height: 1080 };
 
 function parseArgs(argv) {
@@ -191,6 +191,7 @@ export async function renderShot({ shot }) {
   const excitement = {
     menu: 0.3,
     ringside: 0.5,
+    broadcast: 0.5,
     apron: 0.5,
     closeup: 0.4,
     late: 0.4,
@@ -215,6 +216,9 @@ export async function renderShot({ shot }) {
     look(0, 1.25, 0);
   } else if (shot === 'ringside') {
     place(3.3, 1.5, 1.7, 40);
+    look(0, 1.3, 0);
+  } else if (shot === 'broadcast') {
+    place(6.6, 1.75, 1.2, 27);
     look(0, 1.3, 0);
   } else if (shot === 'apron') {
     place(5.6, 0.4, 4, 80);

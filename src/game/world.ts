@@ -346,15 +346,15 @@ export class World {
       cam.position.copy(desired).add(shake);
       this.camTarget.lerp(look, Math.min(1, dt * 12));
     } else if (mode === 'side') {
-      desired.set(3.5, 1.9, 0);
-      look.set(0, 1.25, 0);
-      fov = 44;
+      desired.set(6.8, 1.75, 0);
+      look.set(0, 1.3, 0);
+      fov = 26;
       cam.position.lerp(desired, Math.min(1, dt * 3)).add(shake);
       this.camTarget.lerp(look, Math.min(1, dt * 3));
     } else if (mode === 'corner') {
-      desired.set(2.4, 2.2, 2.6);
-      look.set(0, 1.2, -0.3);
-      fov = 45;
+      desired.set(5.2, 1.9, 4.3);
+      look.set(0, 1.25, -0.2);
+      fov = 30;
       cam.position.lerp(desired, Math.min(1, dt * 2)).add(shake);
       this.camTarget.lerp(look, Math.min(1, dt * 2));
     } else if (mode === 'wide') {
@@ -373,12 +373,12 @@ export class World {
       this.orbitT += dt * 0.35;
       const c = this.opponent.root.position;
       desired.set(
-        c.x + Math.sin(this.orbitT + 0.8) * 2.1,
+        c.x + Math.sin(this.orbitT + 0.8) * 3.6,
         1.25 + Math.sin(now / 2000) * 0.1,
-        c.z + Math.cos(this.orbitT + 0.8) * 2.1,
+        c.z + Math.cos(this.orbitT + 0.8) * 3.6,
       );
       look.copy(this.opponent.headWorld()).add(new THREE.Vector3(0, -0.35, 0));
-      fov = 38;
+      fov = 28;
       cam.position.lerp(desired, cut ? 1 : Math.min(1, dt * 4));
       this.camTarget.lerp(look, cut ? 1 : Math.min(1, dt * 6));
     } else {

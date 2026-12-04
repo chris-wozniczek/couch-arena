@@ -699,7 +699,7 @@ export class Crowd {
       .mul(vec3(0.22, 0.11, 0.06))
       .mul(smoothstep(0.8, 3.6, y))
       .mul(pool);
-    material.emissiveNode = spill.add(house).mul(vec3(6, 14, 10));
+    material.emissiveNode = spill.add(house).mul(vec3(6, 14, 12));
   }
 
   private bodyMaterial(bake = false): THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial {
