@@ -172,6 +172,22 @@ export function matTexture(size = 1024): THREE.CanvasTexture {
   corner(0, 0, '#244c9c');
   corner(size, size, '#b3122a');
   ctx.globalAlpha = 1;
+  const printCornerLogo = (x: number, y: number, name: string, bg: string) => {
+    const w = size * 0.21;
+    const h = size * 0.075;
+    ctx.fillStyle = 'rgba(7, 12, 24, 0.82)';
+    ctx.fillRect(x - w / 2, y - h / 2, w, h);
+    ctx.strokeStyle = bg;
+    ctx.lineWidth = size * 0.003;
+    ctx.strokeRect(x - w / 2, y - h / 2, w, h);
+    ctx.fillStyle = '#f3ecd9';
+    ctx.font = `900 ${size * 0.025}px Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(name, x, y, w * 0.9);
+  };
+  printCornerLogo(size * 0.12, size * 0.12, 'VOLTWAVE', '#4b82da');
+  printCornerLogo(size * 0.88, size * 0.88, 'NORDKAP', '#d94c5b');
   for (let i = 0; i < 420; i++) {
     const x = hash(i, 5, 39);
     const y = hash(i, 11, 39);
@@ -207,6 +223,31 @@ export function bannerTexture(text: string, bg: string, fg: string, w = 2048, h 
   ctx.textAlign = 'center';
   const parts = text.split('|');
   parts.forEach((p, i) => ctx.fillText(p, ((i + 0.5) / parts.length) * w, h / 2));
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+export function turnbuckleTexture(text: string, bg: string, fg: string): THREE.CanvasTexture {
+  const w = 256;
+  const h = 1024;
+  const [c, ctx] = canvas(w, h);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(7, 10, 18, 0.36)';
+  ctx.fillRect(0, h * 0.43, w, h * 0.14);
+  ctx.strokeStyle = 'rgba(238, 226, 197, 0.88)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(4, h * 0.43 + 2, w - 8, h * 0.14 - 4);
+  const lines = text === 'ORBIT CHAMPIONSHIP' ? ['ORBIT', 'CHAMPIONSHIP'] : [text];
+  ctx.fillStyle = fg;
+  ctx.font = `900 ${lines.length > 1 ? 29 : 39}px Arial, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  lines.forEach((line, i) =>
+    ctx.fillText(line, w / 2, h * 0.5 + (i - (lines.length - 1) / 2) * 34, w * 0.91),
+  );
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;

@@ -105,7 +105,11 @@ export class World {
     const loadingCrowd = loadCrowdAssets(base);
     this.arena.loadEnvironment(this.engine.renderer);
     const crowdArchetypes = await loadingCrowd;
-    if (crowdArchetypes) this.arena.crowd.useArchetypes(crowdArchetypes);
+    if (crowdArchetypes?.length) {
+      this.arena.crowd.useArchetypes(crowdArchetypes);
+      this.arena.crowd.addRingside(this.arena.ringsidePeople);
+      this.arena.addPhotographerProps();
+    }
     onProgress(0.45, 'Baking bounce light');
     this.arena.setTier(this.engine.info.tier);
     this.arena.crowd.bakeImpostors(this.engine.renderer, this.engine.info.tier);

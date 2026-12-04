@@ -29,8 +29,8 @@ import { LightProbeGrid } from 'three/addons/lighting/LightProbeGrid.js';
 import type { QualityTier } from './engine';
 import { ArenaBounce, useTintedProbeGrid } from './bounce';
 import { ContactShadows } from './contact-shadows';
-import { Crowd, type Stands } from './crowd';
-import { bannerTexture, matTexture, photoTexture } from './textures';
+import { Crowd, type RingsidePerson, type Stands } from './crowd';
+import { bannerTexture, matTexture, photoTexture, turnbuckleTexture } from './textures';
 
 export const RING_HALF = 3.05;
 export const RING_FLOOR = 0;
@@ -67,6 +67,8 @@ export class Arena {
   readonly contact = new ContactShadows(RING_FLOOR);
   private readonly lightCones: THREE.Mesh[] = [];
   crowd!: Crowd;
+  readonly ringsidePeople: RingsidePerson[] = [];
+  private readonly photographers: RingsidePerson[] = [];
   private readonly floorReflections = new THREE.Group();
   /** Light sources themselves (lenses, bulbs, beams, flashes): hidden while baking bounce light. */
   private readonly emitters: THREE.Object3D[] = [];
@@ -80,6 +82,7 @@ export class Arena {
     scene.background = new THREE.Color(0x020306);
     scene.fog = new THREE.FogExp2(0x080913, 0.015);
     this.buildRing();
+    this.buildCornerDressings();
     this.buildLights();
     this.buildSeatingAndCrowd();
     this.buildFloorAndScreens();
@@ -241,6 +244,7 @@ export class Arena {
     // Corner posts + turnbuckle pads.
     const chrome = new THREE.MeshStandardMaterial({ color: 0xd8dce4, metalness: 1, roughness: 0.18 });
     const padColors = [0xb3122a, 0xf2f2f2, 0x1b3fa6, 0xf2f2f2];
+    const padLogos = ['VOLTWAVE', 'NORDKAP', 'KESTREL', 'ORBIT CHAMPIONSHIP'];
     const corners: THREE.Vector3[] = [
       new THREE.Vector3(S, 0, S),
       new THREE.Vector3(-S, 0, S),
@@ -253,8 +257,14 @@ export class Arena {
       p.position.set(c.x * 1.03, 0.82, c.z * 1.03);
       p.castShadow = true;
       g.add(p);
+      const padColor = padColors[(i + 2) % 4]!;
       const padMat = new THREE.MeshPhysicalMaterial({
-        color: padColors[(i + 2) % 4],
+        color: 0xffffff,
+        map: turnbuckleTexture(
+          padLogos[i]!,
+          `#${padColor.toString(16).padStart(6, '0')}`,
+          padColor === 0xf2f2f2 ? '#171923' : '#fff7e7',
+        ),
         roughness: 0.55,
         roughnessMap: photoTexture('leather_red_02_rough'),
         normalMap: photoTexture('leather_red_02_nor_gl'),
@@ -301,22 +311,186 @@ export class Arena {
         g.add(rope);
       });
     }
+  }
 
-    // Steps, stools and a timekeeper table silhouette.
-    const wood = new THREE.MeshStandardMaterial({ color: 0x3a2518, roughness: 0.55 });
-    const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.18, 0.5, 24), wood);
-    stool.position.set(S - 0.35, 0.25, S - 0.35);
-    stool.castShadow = true;
-    g.add(stool);
-    const stool2 = stool.clone();
-    stool2.position.set(-S + 0.35, 0.25, -S + 0.35);
-    g.add(stool2);
+  private buildCornerDressings(): void {
+    const floorY = -PLATFORM_H - 0.1;
+    const seatMaterials = [
+      new THREE.MeshStandardMaterial({ color: 0x1b3fa6, roughness: 0.76 }),
+      new THREE.MeshStandardMaterial({ color: 0xb3122a, roughness: 0.76 }),
+    ];
+    const metal = new THREE.MeshStandardMaterial({ color: 0x9ba3ae, metalness: 0.82, roughness: 0.28 });
+    const waterBucket = new THREE.MeshStandardMaterial({ color: 0x344556, metalness: 0.46, roughness: 0.48 });
+    const spitBucket = new THREE.MeshStandardMaterial({ color: 0xb9b7ae, metalness: 0.34, roughness: 0.48 });
+    const inside = new THREE.MeshStandardMaterial({ color: 0x11151c, roughness: 0.92 });
+    const bottle = new THREE.MeshPhysicalMaterial({
+      color: 0x9fc8c0,
+      transparent: true,
+      opacity: 0.76,
+      roughness: 0.16,
+      metalness: 0.04,
+    });
+    const cap = new THREE.MeshStandardMaterial({ color: 0x242b33, roughness: 0.42 });
+    const towel = new THREE.MeshStandardMaterial({
+      color: 0xe7e4dc,
+      roughness: 0.98,
+      side: THREE.DoubleSide,
+    });
+    const merged = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const add = (material: THREE.Material, geometry: THREE.BufferGeometry) => {
+      const parts = merged.get(material) ?? [];
+      parts.push(geometry);
+      merged.set(material, parts);
+    };
+    const cylinderAt = (
+      material: THREE.Material,
+      geometry: THREE.BufferGeometry,
+      x: number,
+      y: number,
+      z: number,
+    ) => {
+      add(material, geometry.translate(x, y, z));
+    };
+    for (const [cornerIndex, sign] of [
+      [0, 1],
+      [2, -1],
+    ] as const) {
+      const tangent = new THREE.Vector3(-sign, 0, sign).normalize();
+      const radial = new THREE.Vector3(sign / Math.SQRT2, 0, sign / Math.SQRT2);
+      const edge = RING_HALF + 0.35;
+      const center = new THREE.Vector3(sign * edge, floorY, sign * edge).addScaledVector(radial, 0.9);
+      const at = (along: number, out: number) =>
+        center.clone().addScaledVector(tangent, along).addScaledVector(radial, out);
+      const stoolSeat = seatMaterials[cornerIndex === 0 ? 0 : 1]!;
+      add(
+        stoolSeat,
+        new RoundedBoxGeometry(0.48, 0.09, 0.43, 3, 0.035).translate(center.x, floorY + 0.49, center.z),
+      );
+      for (const dx of [-0.18, 0.18]) {
+        for (const dz of [-0.15, 0.15]) {
+          cylinderAt(
+            metal,
+            new THREE.CylinderGeometry(0.024, 0.03, 0.43, 8),
+            center.x + dx,
+            floorY + 0.215,
+            center.z + dz,
+          );
+        }
+      }
+      const ringY = floorY + 0.16;
+      for (const dz of [-0.15, 0.15])
+        add(metal, new THREE.BoxGeometry(0.34, 0.022, 0.022).translate(center.x, ringY, center.z + dz));
+      for (const dx of [-0.18, 0.18])
+        add(metal, new THREE.BoxGeometry(0.022, 0.022, 0.28).translate(center.x + dx, ringY, center.z));
+
+      const waterPos = at(-0.43, -0.05);
+      const spitPos = at(0.43, -0.05);
+      cylinderAt(
+        waterBucket,
+        new THREE.CylinderGeometry(0.15, 0.12, 0.31, 16, 1, true),
+        waterPos.x,
+        floorY + 0.155,
+        waterPos.z,
+      );
+      cylinderAt(
+        inside,
+        new THREE.CircleGeometry(0.125, 16).rotateX(-Math.PI / 2),
+        waterPos.x,
+        floorY + 0.3,
+        waterPos.z,
+      );
+      add(
+        metal,
+        new THREE.TorusGeometry(0.148, 0.012, 5, 18)
+          .rotateX(Math.PI / 2)
+          .translate(waterPos.x, floorY + 0.31, waterPos.z),
+      );
+      cylinderAt(
+        bottle,
+        new THREE.CylinderGeometry(0.04, 0.045, 0.19, 8),
+        waterPos.x + 0.035,
+        floorY + 0.39,
+        waterPos.z,
+      );
+      cylinderAt(
+        bottle,
+        new THREE.CylinderGeometry(0.021, 0.021, 0.065, 8),
+        waterPos.x + 0.035,
+        floorY + 0.515,
+        waterPos.z,
+      );
+      add(
+        cap,
+        new THREE.CylinderGeometry(0.024, 0.024, 0.025, 8).translate(
+          waterPos.x + 0.035,
+          floorY + 0.56,
+          waterPos.z,
+        ),
+      );
+      cylinderAt(
+        spitBucket,
+        new THREE.CylinderGeometry(0.16, 0.125, 0.34, 16, 1, true),
+        spitPos.x,
+        floorY + 0.17,
+        spitPos.z,
+      );
+      add(
+        metal,
+        new THREE.TorusGeometry(0.155, 0.012, 5, 18)
+          .rotateX(Math.PI / 2)
+          .translate(spitPos.x, floorY + 0.34, spitPos.z),
+      );
+      add(
+        inside,
+        new THREE.CircleGeometry(0.13, 16)
+          .rotateX(-Math.PI / 2)
+          .translate(spitPos.x, floorY + 0.33, spitPos.z),
+      );
+
+      const person = at(0.58, 0.3);
+      this.ringsidePeople.push({
+        x: person.x,
+        y: floorY + 0.38,
+        z: person.z,
+        yaw: Math.atan2(-person.x, -person.z),
+        pose: 'standing',
+      });
+
+      const anchorX = sign * RING_HALF * 0.985;
+      const anchorZ = sign * RING_HALF * 0.985;
+      const cloth = new THREE.BufferGeometry();
+      const vertices: number[] = [];
+      for (const out of [0.23, 0, -0.23]) {
+        const point = new THREE.Vector3(
+          anchorX,
+          out === 0 ? ROPE_HEIGHTS[3]! : ROPE_HEIGHTS[3]! - 0.25,
+          anchorZ,
+        ).addScaledVector(radial, out);
+        for (const width of [-0.2, 0.2]) {
+          vertices.push(point.x + tangent.x * width, point.y, point.z + tangent.z * width);
+        }
+      }
+      cloth.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+      cloth.setIndex([0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5]);
+      cloth.computeVertexNormals();
+      add(towel, cloth);
+    }
+    for (const [material, parts] of merged) {
+      const geometry = mergeGeometries(parts, false);
+      if (geometry) {
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.castShadow =
+          material === metal || seatMaterials.includes(material as THREE.MeshStandardMaterial);
+        mesh.receiveShadow = true;
+        this.group.add(mesh);
+      }
+      for (const part of parts) part.dispose();
+    }
   }
 
   private buildPressRow(): void {
     const fabric = new THREE.MeshStandardMaterial({ color: 0x242735, roughness: 0.91 });
     const equipment = new THREE.MeshStandardMaterial({ color: 0x141622, roughness: 0.55, metalness: 0.45 });
-    const people = new THREE.MeshStandardMaterial({ color: 0xbd8f72, roughness: 0.83 });
     const screens = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x679bc7).multiplyScalar(1.6) });
     const table = new THREE.Group();
     const boxes = (material: THREE.Material, parts: [number, number, number, number, number, number][]) => {
@@ -329,8 +503,10 @@ export class Arena {
       [2.2, 0.59, 0.03, 0, 0.46, -0.32],
       [0.05, 0.74, 0.57, -1.05, 0.37, 0],
       [0.05, 0.74, 0.57, 1.05, 0.37, 0],
-      [0.39, 0.54, 0.23, -0.69, 0.95, 0.61],
-      [0.37, 0.49, 0.24, 0.65, 0.89, 0.62],
+      [0.38, 0.07, 0.36, -0.69, 0.37, 0.67],
+      [0.38, 0.07, 0.36, 0.65, 0.37, 0.67],
+      [0.38, 0.38, 0.04, -0.69, 0.58, 0.83],
+      [0.38, 0.38, 0.04, 0.65, 0.58, 0.83],
     ]);
     boxes(equipment, [
       [0.44, 0.28, 0.045, -0.33, 0.93, -0.05],
@@ -340,19 +516,71 @@ export class Arena {
       [0.045, 0.17, 0.045, 0.62, 0.92, 0.35],
     ]);
     boxes(screens, [[0.39, 0.23, 0.005, -0.33, 0.93, -0.023]]);
-    const heads = [
-      new THREE.SphereGeometry(0.098, 10, 7).scale(0.86, 1.22, 1).translate(-0.69, 1.28, 0.58),
-      new THREE.SphereGeometry(0.092, 10, 7).scale(0.89, 1.24, 1).translate(0.66, 1.2, 0.54),
-    ];
-    table.add(new THREE.Mesh(mergeGeometries(heads)!, people));
-    for (const head of heads) head.dispose();
     for (const side of [0, 1, 2, 3]) {
       const desk = table.clone();
       const angle = side * Math.PI * 0.5;
       desk.rotation.y = angle;
       desk.position.set(Math.sin(angle) * 4.7, -PLATFORM_H - 0.1, Math.cos(angle) * 4.7);
       this.group.add(desk);
+      for (const localX of [-0.69, 0.65]) {
+        const person = new THREE.Vector3(localX, 0, 0.67)
+          .applyAxisAngle(new THREE.Vector3(0, 1, 0), angle)
+          .add(desk.position);
+        this.ringsidePeople.push({
+          x: person.x,
+          y: -PLATFORM_H - 0.1 + 0.45,
+          z: person.z,
+          yaw: angle + Math.PI,
+          pose: 'seated',
+        });
+      }
     }
+    const floorY = -PLATFORM_H - 0.1;
+    for (const x of [-1.45, 0, 1.45]) {
+      const person = { x, y: floorY + 0.26, z: RING_HALF + 0.82, yaw: Math.PI, pose: 'camera' as const };
+      this.photographers.push(person);
+      this.ringsidePeople.push(person);
+    }
+    for (const z of [-1.25, 1.25]) {
+      const person = { x: RING_HALF + 0.82, y: floorY + 0.26, z, yaw: -Math.PI / 2, pose: 'camera' as const };
+      this.photographers.push(person);
+      this.ringsidePeople.push(person);
+    }
+  }
+
+  addPhotographerProps(): void {
+    if (!this.photographers.length) return;
+    const bodyParts: THREE.BufferGeometry[] = [];
+    const flashParts: THREE.BufferGeometry[] = [];
+    for (const person of this.photographers) {
+      const rotation = new THREE.Matrix4().makeRotationY(person.yaw);
+      const place = (geometry: THREE.BufferGeometry, y: number, z: number) => {
+        geometry.translate(0, y, z).applyMatrix4(rotation).translate(person.x, person.y, person.z);
+        return geometry;
+      };
+      bodyParts.push(
+        place(new THREE.BoxGeometry(0.15, 0.1, 0.14), 0.91, 0.17),
+        place(new THREE.CylinderGeometry(0.036, 0.036, 0.08, 10).rotateX(Math.PI / 2), 0.91, 0.27),
+      );
+      flashParts.push(
+        place(new THREE.CylinderGeometry(0.025, 0.025, 0.006, 10).rotateX(Math.PI / 2), 0.91, 0.314),
+      );
+    }
+    const body = new THREE.Mesh(
+      mergeGeometries(bodyParts)!,
+      new THREE.MeshStandardMaterial({ color: 0x11141a, roughness: 0.38, metalness: 0.5 }),
+    );
+    body.castShadow = false;
+    this.group.add(body);
+    for (const part of bodyParts) part.dispose();
+    const lensMaterial = new THREE.MeshBasicNodeMaterial();
+    lensMaterial.colorNode = vec3(this.flashBurst.mul(14).add(0.025));
+    lensMaterial.toneMapped = false;
+    const lens = new THREE.Mesh(mergeGeometries(flashParts)!, lensMaterial);
+    lens.castShadow = false;
+    this.emitters.push(lens);
+    this.group.add(lens);
+    for (const part of flashParts) part.dispose();
   }
 
   private buildLights(): void {

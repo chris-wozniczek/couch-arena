@@ -83,10 +83,22 @@ describe('arena crowd', () => {
     }
     const crowd = new Crowd(new THREE.Group(), stands, new THREE.UniformNode(0.3) as never);
     crowd.useArchetypes(archetypes);
+    crowd.addRingside(
+      Array.from({ length: 25 }, (_, i) => ({
+        x: i * 0.1,
+        y: -0.4,
+        z: 3.8,
+        yaw: Math.PI,
+        pose: (['seated', 'standing', 'crouch', 'camera'] as const)[i % 4]!,
+      })),
+    );
     crowd.setTier('low');
     const meshes = crowd.group.children as THREE.Mesh<THREE.InstancedBufferGeometry>[];
     const drawn = (i: number) =>
       meshes.filter((m) => m.userData.crowdBand === i).reduce((n, m) => n + m.geometry.instanceCount, 0);
+    const ringside = () =>
+      meshes.filter((m) => m.userData.ringside).reduce((n, m) => n + m.geometry.instanceCount, 0);
     expect([0, 1, 2].map(drawn)).toEqual([...CROWD_COUNTS.low]);
+    expect(ringside()).toBe(24);
   });
 });

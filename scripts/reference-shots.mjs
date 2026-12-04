@@ -2,7 +2,7 @@
 /**
  * Reference shots + render benchmark.
  *
- * Renders the same benchmark shots (menu, ringside, boxer close-up, a hit, crowd, KO replay) with a
+ * Renders the same benchmark shots (menu, ringside, apron, boxer close-up, a hit, crowd, KO replay) with a
  * frozen clock and seeded Math.random, so two builds can be compared pixel for pixel. Each tier also
  * runs the attract-mode demo bout uncapped and records frame times, bytes downloaded and the GPU memory
  * delta reported by nvidia-smi (when present).
@@ -35,7 +35,7 @@ export function resolveChromePath() {
   return undefined;
 }
 
-export const SHOTS = ['menu', 'ringside', 'closeup', 'hit', 'crowd', 'replay'];
+export const SHOTS = ['menu', 'ringside', 'apron', 'closeup', 'hit', 'crowd', 'replay'];
 export const VIEWPORT = { width: 1920, height: 1080 };
 
 function parseArgs(argv) {
@@ -163,7 +163,7 @@ export async function renderShot({ shot }) {
   w.engine.setMotionBlur(false);
   w.gloves.visible = false;
   w.gloves.group.visible = false;
-  const two = shot !== 'closeup' && shot !== 'menu';
+  const two = !['closeup', 'menu', 'crowd', 'apron', 'late'].includes(shot);
   w.setTwoBoxers(two);
   for (const b of [w.opponent, w.second]) {
     b.reset();
@@ -188,7 +188,16 @@ export async function renderShot({ shot }) {
   } else {
     w.opponent.root.position.set(0, 0, -0.5);
   }
-  const excitement = { menu: 0.3, ringside: 0.5, closeup: 0.4, hit: 0.95, crowd: 0.8, replay: 0.9 }[shot];
+  const excitement = {
+    menu: 0.3,
+    ringside: 0.5,
+    apron: 0.5,
+    closeup: 0.4,
+    late: 0.4,
+    hit: 0.95,
+    crowd: 0.8,
+    replay: 0.9,
+  }[shot];
   w.arena.excitement.value = excitement;
   const step = (dt) => {
     clock.t += dt * 1000;
@@ -207,6 +216,9 @@ export async function renderShot({ shot }) {
   } else if (shot === 'ringside') {
     place(3.3, 1.5, 1.7, 40);
     look(0, 1.3, 0);
+  } else if (shot === 'apron') {
+    place(5.6, 0.4, 4, 80);
+    look(2.65, -0.25, 2.65);
   } else if (shot === 'closeup') {
     w.opponent.lookAt(new cam.position.constructor(0.25, 1.62, 0.6));
     for (let i = 0; i < 10; i++) step(1 / 60);
@@ -411,16 +423,31 @@ async function compare([beforeDir, afterDir], out) {
     for (const shot of SHOTS) {
       const a = join(beforeDir, tier, `${shot}.png`);
       const b = join(afterDir, tier, `${shot}.png`);
-      if (!existsSync(a) || !existsSync(b)) continue;
-      const { width, height } = await sharp(a).metadata();
+      if (!existsSync(b)) continue;
+      const beforeExists = existsSync(a);
+      const { width, height } = await sharp(b).metadata();
       const file = join(out, `${tier}-${shot}.png`);
+      const absent = Buffer.from(
+        `<svg width="${width}" height="${height}"><rect width="100%" height="100%" fill="#171923"/>` +
+          `<text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" ` +
+          `font-family="DejaVu Sans, sans-serif" font-size="26" fill="#9ca0ad">NOT IN BASELINE</text></svg>`,
+      );
       await sharp({
         create: { width: width * 2 + 8, height: height + 40, channels: 3, background: '#0b0c12' },
       })
         .composite([
-          { input: label(`BEFORE ${mb.commit ?? ''} · ${tier} · ${shot}`, width), left: 0, top: 0 },
+          {
+            input: label(
+              beforeExists
+                ? `BEFORE ${mb.commit ?? ''} · ${tier} · ${shot}`
+                : `NOT IN BASELINE · ${tier} · ${shot}`,
+              width,
+            ),
+            left: 0,
+            top: 0,
+          },
           { input: label(`AFTER ${ma.commit ?? ''} · ${tier} · ${shot}`, width), left: width + 8, top: 0 },
-          { input: a, left: 0, top: 40 },
+          { input: beforeExists ? a : absent, left: 0, top: 40 },
           { input: b, left: width + 8, top: 40 },
         ])
         .png({ compressionLevel: 9 })

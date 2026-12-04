@@ -84,6 +84,16 @@ const CELL_W = 0.9;
 const CELL_H = 2.2;
 const CELL_Y0 = -0.55;
 
+export type RingsidePose = 'seated' | 'standing' | 'crouch' | 'camera';
+
+export interface RingsidePerson {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pose: RingsidePose;
+}
+
 function tag(g: THREE.BufferGeometry, part: number, limb = 0, seg = 0): THREE.BufferGeometry {
   const n = g.getAttribute('position').count;
   g.setAttribute('part', new THREE.Float32BufferAttribute(new Float32Array(n).fill(part), 1));
@@ -223,6 +233,7 @@ export class Crowd {
   private readonly hitStrength = uniform(0);
   /** Per band, one mesh per (archetype × stand side) so the frustum culls the stands behind the camera. */
   private readonly bands: CrowdBand[] = [];
+  private readonly ringsideParts: CrowdBand['parts'] = [];
   private readonly bandSlots: number[][][];
   private archetypes: CrowdArchetype[] | null = null;
   private atlas: THREE.RenderTarget | null = null;
@@ -277,6 +288,57 @@ export class Crowd {
           sides[side]!.slots.push(slots[i]!);
         }
         this.populateBandParts(old, b, arch.lods[b]!, sides, mat);
+      }
+    }
+  }
+
+  addRingside(people: RingsidePerson[]): void {
+    if (!this.archetypes?.length || !people.length || this.ringsideParts.length) return;
+    const groups = new Map<
+      string,
+      {
+        archetype: CrowdArchetype;
+        pose: RingsidePose;
+        sides: Array<{ ranks: number[]; slots: number[][] }>;
+      }
+    >();
+    for (const [index, person] of people.slice(0, 24).entries()) {
+      const archetypeIndex = index % this.archetypes.length;
+      const archetype = this.archetypes[archetypeIndex]!;
+      const key = `${archetypeIndex}:${person.pose}`;
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          archetype,
+          pose: person.pose,
+          sides: Array.from({ length: 4 }, () => ({ ranks: [], slots: [] })),
+        };
+        groups.set(key, group);
+      }
+      const side = Math.abs(person.z) >= Math.abs(person.x) ? (person.z > 0 ? 0 : 2) : person.x > 0 ? 1 : 3;
+      const seed = ((index * 37 + archetypeIndex * 17) % 97) / 97;
+      group.sides[side]!.ranks.push(index);
+      group.sides[side]!.slots.push([
+        person.x,
+        person.y,
+        person.z,
+        person.yaw,
+        0.94 + (index % 3) * 0.03,
+        0.96 + (index % 4) * 0.025,
+        seed,
+        0,
+      ]);
+    }
+    for (const group of groups.values()) {
+      const material = this.archetypeMaterial(group.archetype, false, group.pose);
+      this.materials.push(material);
+      const band: CrowdBand = { parts: [] };
+      this.populateBandParts(band, -1, group.archetype.lods[0], group.sides, material);
+      for (const part of band.parts) {
+        part.mesh.userData.ringside = true;
+        part.mesh.userData.ringsidePose = group.pose;
+        part.mesh.castShadow = group.pose === 'standing';
+        this.ringsideParts.push(part);
       }
     }
   }
@@ -412,6 +474,26 @@ export class Crowd {
       bob: sin(t.mul(float(6).add(h.mul(4))))
         .max(0)
         .mul(excitement.mul(0.03).add(0.004)),
+    };
+  }
+
+  private ringsidePose(kind: RingsidePose, seed: F): Pose {
+    const breathe = sin(this.clock.mul(2.2).add(rand(seed, 29).mul(6.28))).mul(0.009);
+    const pose = {
+      seated: [0.18, 0.18, 0.82, 0.82, -0.06, 0, -0.03],
+      standing: [0.03, 0.03, 0.2, 0.2, 0.04, 1, 0],
+      crouch: [0.65, 0.65, 0.55, 0.55, 0.16, 0.3, 0.2],
+      camera: [1.3, 1.3, 0.45, 0.45, -0.08, 0.22, 0.16],
+    }[kind]!;
+    return {
+      armL: float(pose[0]!),
+      armR: float(pose[1]!),
+      elbowL: float(pose[2]!),
+      elbowR: float(pose[3]!),
+      spread: float(pose[4]!),
+      stand: float(pose[5]!),
+      lean: float(pose[6]!),
+      bob: breathe,
     };
   }
 
@@ -627,15 +709,18 @@ export class Crowd {
   private archetypeMaterial(
     archetype: CrowdArchetype,
     bake: boolean,
+    fixedPose?: RingsidePose,
   ): THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial {
     const { pivots } = archetype;
     const iPos = attribute<'vec4'>('iPos', 'vec4');
     const iMeta = attribute<'vec4'>('iMeta', 'vec4');
     const seed = iMeta.z;
-    const react = bake ? iMeta.w : this.reaction(seed, iMeta.w);
-    const pose = bake
-      ? this.pose(seed, react, float(0), float(0))
-      : this.pose(seed, react, this.clock, this.excitement);
+    const react = bake || fixedPose ? iMeta.w : this.reaction(seed, iMeta.w);
+    const pose = fixedPose
+      ? this.ringsidePose(fixedPose, seed)
+      : bake
+        ? this.pose(seed, react, float(0), float(0))
+        : this.pose(seed, react, this.clock, this.excitement);
     const part = attribute<'vec4'>('rig', 'vec4').x;
     if (bake) {
       // Impostor masks: R lit shade (with eye/hair contrast), G shirt, B skin, A coverage.
