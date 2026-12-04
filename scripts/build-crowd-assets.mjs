@@ -25,7 +25,17 @@ const SRC = process.argv[2] ?? '/home/ubuntu/work/quaternius';
 const OUT = path.resolve('public/models/crowd.bin');
 
 // Part IDs shared with src/render/crowd.ts.
-const PART = { SHIRT: 0, SKIN: 1, PANTS: 2, HAIR: 3, SHOES: 4, EYES: 5, ACCENT: 6 };
+const PART = {
+  SHIRT: 0,
+  SKIN: 1,
+  PANTS: 2,
+  HAIR: 3,
+  SHOES: 4,
+  EYES: 5,
+  ACCENT: 6,
+  IRIS: 8,
+  PUPIL: 9,
+};
 
 const ARCHETYPES = [
   {
@@ -33,7 +43,7 @@ const ARCHETYPES = [
     map: (mesh, mat) => {
       if (mat === 'Skin') return PART.SKIN;
       if (mat === 'Eye') return PART.EYES;
-      if (mat === 'Eyebrows') return PART.EYES;
+      if (mat === 'Eyebrows') return PART.HAIR;
       if (mat === 'Hair') return PART.HAIR;
       if (mesh.includes('Feet')) return mat === 'White' ? PART.ACCENT : PART.SHOES;
       if (mesh.includes('Legs')) return PART.PANTS;
@@ -45,7 +55,7 @@ const ARCHETYPES = [
     map: (mesh, mat) => {
       if (mat === 'Skin' || mat === 'Skin_Darker') return PART.SKIN;
       if (mat === 'Eye') return PART.EYES;
-      if (mat === 'Eyebrows') return PART.EYES;
+      if (mat === 'Eyebrows') return PART.HAIR;
       if (mat === 'Hair') return PART.HAIR;
       if (mesh.includes('Feet')) return mat === 'White' ? PART.ACCENT : PART.SHOES;
       if (mesh.includes('Legs')) return PART.PANTS;
@@ -57,7 +67,7 @@ const ARCHETYPES = [
     map: (mesh, mat) => {
       if (mat === 'Skin') return PART.SKIN;
       if (mat === 'Eye') return PART.EYES;
-      if (mat === 'Eyebrows') return PART.EYES;
+      if (mat === 'Eyebrows') return PART.HAIR;
       if (mat === 'Hair') return PART.HAIR;
       if (mesh.includes('Feet')) return PART.SHOES;
       if (mesh.includes('Legs')) return PART.PANTS;
@@ -69,7 +79,8 @@ const ARCHETYPES = [
     file: 'Adventurer.gltf',
     map: (mesh, mat) => {
       if (mat === 'Skin') return PART.SKIN;
-      if (mat === 'Eye' || mat === 'Eyebrows') return PART.EYES;
+      if (mat === 'Eye') return PART.EYES;
+      if (mat === 'Eyebrows') return PART.HAIR;
       if (mat === 'Hair') return PART.HAIR;
       if (mat === 'Gold' || mat === 'Brown2') return PART.ACCENT;
       if (mat === 'Grey' || mat === 'Black') return PART.SHOES;
@@ -81,7 +92,8 @@ const ARCHETYPES = [
     file: 'Farmer.gltf',
     map: (mesh, mat) => {
       if (mat === 'Skin') return PART.SKIN;
-      if (mat === 'Eye' || mat === 'Eyebrows') return PART.EYES;
+      if (mat === 'Eye') return PART.EYES;
+      if (mat === 'Eyebrows') return PART.HAIR;
       if (mat === 'Beige') return PART.ACCENT;
       if (mat === 'Red') return PART.ACCENT;
       if (mesh.includes('Pants')) return PART.PANTS;
@@ -94,7 +106,8 @@ const ARCHETYPES = [
     file: 'Punk.gltf',
     map: (mesh, mat) => {
       if (mat === 'Skin') return PART.SKIN;
-      if (mat === 'Eye' || mat === 'Eyebrows') return PART.EYES;
+      if (mat === 'Eye') return PART.EYES;
+      if (mat === 'Eyebrows') return PART.HAIR;
       if (mat === 'Red' || mat === 'Red_Dark') return PART.HAIR;
       if (mat === 'Earrings' || mat === 'White') return PART.ACCENT;
       if (mat === 'LightBlue') return PART.PANTS;
@@ -163,7 +176,7 @@ function rotateBoneWorld(bone, worldQuat) {
 }
 
 /** Weld duplicate vertices that share position, normal (quantized) and part. */
-function weldAndSimplify(verts, tris, targetTris) {
+function weldAndSimplify(verts, tris, targetTris, headY) {
   const map = new Map();
   const pos = [];
   const nor = [];
@@ -171,10 +184,11 @@ function weldAndSimplify(verts, tris, targetTris) {
   const remap = new Uint32Array(verts.length);
   for (let i = 0; i < verts.length; i++) {
     const v = verts[i];
+    const precision = v.part === PART.SKIN && v.py > headY ? 1000 : 2000;
     const key = [
-      Math.round(v.px * 2000),
-      Math.round(v.py * 2000),
-      Math.round(v.pz * 2000),
+      Math.round(v.px * precision),
+      Math.round(v.py * precision),
+      Math.round(v.pz * precision),
       v.part,
       v.limb,
     ].join(',');
@@ -269,6 +283,49 @@ function weldAndSimplify(verts, tris, targetTris) {
     rig: outRig,
     idx: outIdx,
   };
+}
+
+function appendEyeDetails(lod, verts) {
+  const eyes = [[], []];
+  for (const v of verts) {
+    if (v.part === PART.EYES) eyes[v.px < 0 ? 0 : 1].push(v);
+  }
+  const indices = Array.from(lod.idx);
+  const segments = 8;
+  const addDisc = (part, cx, cy, cz, rx, ry) => {
+    const center = lod.pos.length / 3;
+    lod.pos.push(cx, cy, cz);
+    lod.nor.push(0, 0, 1);
+    lod.rig.push(part, 0, 0, 0);
+    for (let i = 0; i < segments; i++) {
+      const angle = (i / segments) * Math.PI * 2;
+      lod.pos.push(cx + Math.cos(angle) * rx, cy + Math.sin(angle) * ry, cz);
+      lod.nor.push(0, 0, 1);
+      lod.rig.push(part, 0, 0, 0);
+    }
+    for (let i = 0; i < segments; i++) {
+      indices.push(center, center + 1 + i, center + 1 + ((i + 1) % segments));
+    }
+  };
+
+  for (const eye of eyes) {
+    if (eye.length < 4) continue;
+    const minX = Math.min(...eye.map((v) => v.px));
+    const maxX = Math.max(...eye.map((v) => v.px));
+    const minY = Math.min(...eye.map((v) => v.py));
+    const maxY = Math.max(...eye.map((v) => v.py));
+    const cx = eye.reduce((sum, v) => sum + v.px, 0) / eye.length;
+    const cy = eye.reduce((sum, v) => sum + v.py, 0) / eye.length;
+    const frontZ = Math.max(...eye.map((v) => v.pz)) + 0.0015;
+    const rx = Math.max(0.0015, (maxX - minX) * 0.17);
+    const ry = Math.max(0.0015, (maxY - minY) * 0.17);
+    addDisc(PART.IRIS, cx, cy, frontZ, rx, ry);
+    addDisc(PART.PUPIL, cx, cy, frontZ + 0.0008, rx * 0.34, ry * 0.34);
+  }
+
+  lod.vertCount = lod.pos.length / 3;
+  lod.idx = new Uint16Array(indices);
+  lod.idxCount = lod.idx.length;
 }
 
 const loader = new GLTFLoader();
@@ -412,7 +469,8 @@ for (const arch of ARCHETYPES) {
 
   const stats = [];
   for (const target of LOD_TARGETS) {
-    const lod = weldAndSimplify(verts, tris, target);
+    const lod = weldAndSimplify(verts, tris, target, shL.y + 0.12);
+    if (target === LOD_TARGETS[0]) appendEyeDetails(lod, verts);
     pushU32(lod.vertCount, lod.idxCount);
     const posBuf = Buffer.alloc(lod.vertCount * 3 * 2);
     for (let i = 0; i < lod.pos.length; i++) {

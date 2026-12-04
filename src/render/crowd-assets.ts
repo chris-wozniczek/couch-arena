@@ -18,7 +18,12 @@ export interface CrowdPivots {
 export interface CrowdArchetype {
   pivots: CrowdPivots;
   gender: 'male' | 'female';
-  face: { center: [number, number, number]; size: [number, number, number] };
+  face: {
+    center: [number, number, number];
+    size: [number, number, number];
+    eyeCenter?: [number, number];
+    eyeHalfSize?: [number, number];
+  };
   /** `[near, mid]` LOD geometries with `position`, `normal`, and `rig` (`part, limbId, limbW, lowerW`). */
   lods: [THREE.BufferGeometry, THREE.BufferGeometry];
 }
@@ -110,10 +115,27 @@ export function parseCrowdBinary(buffer: ArrayBuffer): CrowdArchetype[] {
     }
     const center = min.map((value, axis) => (value + max[axis]!) / 2) as [number, number, number];
     const size = min.map((value, axis) => Math.max(0.01, max[axis]! - value)) as [number, number, number];
+    const eyePositions: [number, number][] = [];
+    for (let i = 0; i < pos.count; i++) {
+      if (Math.round(rig.getX(i)) !== 5) continue;
+      eyePositions.push([Math.abs(pos.getX(i)), pos.getY(i)]);
+    }
+    const eyeCenter: [number, number] = eyePositions.length
+      ? [
+          eyePositions.reduce((sum, value) => sum + value[0], 0) / eyePositions.length,
+          eyePositions.reduce((sum, value) => sum + value[1], 0) / eyePositions.length,
+        ]
+      : [center[0] + size[0] * 0.115, center[1] + size[1] * 0.1];
+    const eyeHalfSize: [number, number] = eyePositions.length
+      ? [
+          Math.max(0.002, ...eyePositions.map((value) => Math.abs(value[0] - eyeCenter[0]))),
+          Math.max(0.002, ...eyePositions.map((value) => Math.abs(value[1] - eyeCenter[1]))),
+        ]
+      : [Math.max(0.002, size[0] * 0.06), Math.max(0.002, size[1] * 0.04)];
     out.push({
       pivots,
       gender: ARCHETYPE_GENDERS[a] ?? 'male',
-      face: { center, size },
+      face: { center, size, eyeCenter, eyeHalfSize },
       lods: [near, lods[1]!],
     });
   }

@@ -72,6 +72,8 @@ const FOREARM = 7;
 // Archetype-specific parts (in `crowd.bin`, replacing procedural hair/brim/forearm slots).
 const EYES = 5;
 const ACCENT = 6;
+const IRIS = 8;
+const PUPIL = 9;
 
 // Rig pivots (rest pose: arms and legs hanging straight down, origin on the seat, facing +z).
 const SHOULDER = [0.215, 0.6] as const;
@@ -652,8 +654,8 @@ export class Crowd {
 
   private palette(seed: F) {
     const skin = mix(
-      mix(vec3(0.76, 0.54, 0.42), vec3(0.5, 0.32, 0.21), rand(seed, 10).mul(2).min(1)),
-      vec3(0.22, 0.13, 0.085),
+      mix(vec3(0.76, 0.51, 0.41), vec3(0.5, 0.3, 0.21), rand(seed, 10).mul(2).min(1)),
+      vec3(0.22, 0.12, 0.09),
       rand(seed, 10).mul(2).sub(1).max(0),
     );
     // Twelve of twenty shirt tones are dark/neutral, with muted colour and one rare bright red.
@@ -804,9 +806,17 @@ export class Crowd {
     const browY = float(1).sub(smoothstep(0.014, 0.042, qy.sub(0.22).abs()));
     const browX = float(1).sub(smoothstep(0.12, 0.28, qx.abs().sub(0.24).abs()));
     const brows = face.mul(browY).mul(browX);
-    const eyeDx = qx.abs().sub(0.23);
-    const eyeDy = qy.sub(0.055).mul(1.8);
-    const sockets = float(1).sub(smoothstep(0.035, 0.2, eyeDx.mul(eyeDx).add(eyeDy.mul(eyeDy))));
+    const eyeCenterX =
+      archetype.face.eyeCenter?.[0] ?? archetype.face.center[0] + archetype.face.size[0] * 0.115;
+    const eyeCenterY =
+      archetype.face.eyeCenter?.[1] ?? archetype.face.center[1] + archetype.face.size[1] * 0.1;
+    const eyeHalfSizeX = archetype.face.eyeHalfSize?.[0] ?? archetype.face.size[0] * 0.06;
+    const eyeHalfSizeY = archetype.face.eyeHalfSize?.[1] ?? archetype.face.size[1] * 0.04;
+    const eyeDx = rest.x.abs().sub(eyeCenterX).div(eyeHalfSizeX);
+    const eyeDy = rest.y.sub(eyeCenterY).div(eyeHalfSizeY);
+    const eyeDistance = eyeDx.mul(eyeDx).add(eyeDy.mul(eyeDy));
+    const sockets = float(1).sub(smoothstep(1.1, 7.5, eyeDistance));
+    const eyePart = isPart(part, EYES);
     const nose = float(1)
       .sub(smoothstep(0.025, 0.14, qx.abs()))
       .mul(float(1).sub(smoothstep(0.04, 0.3, qy.sub(0.005).abs())));
@@ -816,8 +826,11 @@ export class Crowd {
     const chin = smoothstep(0.36, 0.62, qy.negate());
     const shadowTone = vec3(0.3, 0.19, 0.16);
     albedo = mix(albedo, c.hair, brows.mul(0.72));
-    albedo = mix(albedo, shadowTone, face.mul(sockets).mul(0.11));
-    albedo = mix(albedo, shadowTone, face.mul(nose).mul(0.07));
+    albedo = mix(albedo, vec3(0.72, 0.66, 0.56), eyePart);
+    albedo = mix(albedo, vec3(0.23, 0.12, 0.055), isPart(part, IRIS));
+    albedo = mix(albedo, vec3(0.025, 0.018, 0.014), isPart(part, PUPIL));
+    albedo = mix(albedo, shadowTone, face.mul(sockets).mul(0.16));
+    albedo = mix(albedo, shadowTone, face.mul(nose).mul(0.1));
     albedo = mix(albedo, vec3(0.38, 0.13, 0.13), face.mul(mouth).mul(0.42));
     albedo = mix(albedo, shadowTone, face.mul(chin).mul(0.1));
     if (archetype.gender === 'male') {
