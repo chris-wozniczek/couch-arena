@@ -64,6 +64,20 @@ export interface EngineInfo {
   tier: QualityTier;
 }
 
+type GpuPass = 'scene' | 'gtao' | 'bloom' | 'traa' | 'post';
+type GpuTimestampContext = {
+  mrt: unknown;
+  fullscreenPass: boolean;
+  textures: THREE.Texture[] | null;
+  renderTarget: THREE.RenderTarget | null;
+};
+type GpuTimestampBackend = {
+  trackTimestamp: boolean;
+  updateTimeStampUID(context: GpuTimestampContext): void;
+  getTimestampUID(context: GpuTimestampContext): string;
+  timestampQueryPool?: { render?: { timestamps: Map<string, number> } };
+};
+
 export class Engine {
   renderer: THREE.WebGPURenderer;
   pipeline!: THREE.RenderPipeline;
@@ -91,17 +105,38 @@ export class Engine {
   private aoPass: ReturnType<typeof ao> | null = null;
   private bloomPass: ReturnType<typeof bloom> | null = null;
   private disposeGraph: (() => void) | undefined;
+  private readonly gpuTiming: boolean;
+  private readonly gpuContexts = new Map<string, GpuTimestampContext>();
+  private readonly gpuSamples: Record<GpuPass, number[]> = {
+    scene: [],
+    gtao: [],
+    bloom: [],
+    traa: [],
+    post: [],
+  };
+  private gpuFrames = 0;
+  private gpuResolve: Promise<void> | null = null;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
     opts: { forceWebGL?: boolean } = {},
   ) {
+    this.gpuTiming = new URLSearchParams(location.search).has('gputime');
     this.renderer = new THREE.WebGPURenderer({
       canvas,
       antialias: false,
       forceWebGL: opts.forceWebGL ?? false,
       powerPreference: 'high-performance',
+      trackTimestamp: this.gpuTiming,
     });
+    if (this.gpuTiming) {
+      const backend = this.renderer.backend as unknown as GpuTimestampBackend;
+      const updateTimeStampUID = backend.updateTimeStampUID.bind(backend);
+      backend.updateTimeStampUID = (context) => {
+        updateTimeStampUID(context);
+        this.gpuContexts.set(backend.getTimestampUID(context), context);
+      };
+    }
     this.renderer.toneMapping = THREE.AgXToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true;
@@ -288,5 +323,86 @@ export class Engine {
       scene.matrixWorldAutoUpdate = true;
     }
     this.exposure?.update(this.renderer);
+    if (this.gpuTiming && ++this.gpuFrames % 60 === 0) void this.resolveGpuTimestamps();
+  }
+
+  async resetGpuTiming(): Promise<void> {
+    if (!this.gpuTiming) return;
+    await this.resolveGpuTimestamps();
+    for (const samples of Object.values(this.gpuSamples)) samples.length = 0;
+  }
+
+  async gpuTimingSnapshot() {
+    if (!this.gpuTiming) return { available: false, reason: 'Add ?gputime to enable GPU timing.' };
+    await this.resolveGpuTimestamps();
+    const backend = this.renderer.backend as unknown as GpuTimestampBackend;
+    const timestamps = backend.timestampQueryPool?.render?.timestamps;
+    if (!backend.trackTimestamp || !timestamps) {
+      return { available: false, reason: 'WebGPU timestamp-query is unavailable in this Chrome adapter.' };
+    }
+    const average = (values: number[]) =>
+      values.length
+        ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(3))
+        : null;
+    const passes = Object.fromEntries(
+      (Object.keys(this.gpuSamples) as GpuPass[]).map((pass) => [pass, average(this.gpuSamples[pass])]),
+    ) as Record<GpuPass, number | null>;
+    return {
+      available: true,
+      lastFrameMs: Number(this.renderer.info.render.timestamp.toFixed(3)),
+      meanTotalMs: Number(
+        Object.values(passes)
+          .filter((value): value is number => value !== null)
+          .reduce((sum, value) => sum + value, 0)
+          .toFixed(3),
+      ),
+      passes,
+      frames: this.gpuSamples.scene.length,
+    };
+  }
+
+  private async collectGpuTimestamps(): Promise<void> {
+    const backend = this.renderer.backend as unknown as GpuTimestampBackend;
+    if (!backend.trackTimestamp) return;
+    await this.renderer.resolveTimestampsAsync('render');
+    const timestamps = backend.timestampQueryPool?.render?.timestamps;
+    if (!timestamps) return;
+    const frameSamples = new Map<number, Partial<Record<GpuPass, number>>>();
+    for (const [uid, duration] of timestamps) {
+      const frame = Number(uid.match(/:f(\d+)$/)?.[1]);
+      const context = this.gpuContexts.get(uid);
+      if (!Number.isFinite(frame) || !context) continue;
+      const names = context.textures?.map((texture) => texture.name).join(' ') ?? '';
+      const targetName = `${names} ${context.renderTarget?.texture.name ?? ''}`;
+      const pass: GpuPass = targetName.includes('GTAONode')
+        ? 'gtao'
+        : targetName.includes('UnrealBloomPass')
+          ? 'bloom'
+          : targetName.includes('TRAANode')
+            ? 'traa'
+            : context.mrt || !context.fullscreenPass
+              ? 'scene'
+              : 'post';
+      const values = frameSamples.get(frame) ?? {};
+      values[pass] = (values[pass] ?? 0) + duration;
+      frameSamples.set(frame, values);
+      this.gpuContexts.delete(uid);
+    }
+    for (const values of frameSamples.values()) {
+      for (const pass of Object.keys(this.gpuSamples) as GpuPass[]) {
+        const value = values[pass];
+        if (value !== undefined) this.gpuSamples[pass].push(value);
+      }
+    }
+    timestamps.clear();
+  }
+
+  private resolveGpuTimestamps(): Promise<void> {
+    if (!this.gpuResolve) {
+      this.gpuResolve = this.collectGpuTimestamps().finally(() => {
+        this.gpuResolve = null;
+      });
+    }
+    return this.gpuResolve;
   }
 }

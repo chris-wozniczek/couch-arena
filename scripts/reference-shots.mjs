@@ -289,6 +289,7 @@ async function benchDemo({ seconds }) {
   w.engine.setDof(false);
   document.querySelector('[data-testid="menu-demo"]')?.click();
   await new Promise((r) => setTimeout(r, 3000));
+  await w.engine.resetGpuTiming();
   const samples = [];
   const realNow = window.__refClock.realNow;
   await new Promise((resolveBench) => {
@@ -307,6 +308,7 @@ async function benchDemo({ seconds }) {
   const q = (p) => samples[Math.min(samples.length - 1, Math.floor(p * samples.length))];
   const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
   const r = w.engine.renderer;
+  const gpuTiming = await w.engine.gpuTimingSnapshot();
   return {
     backend: w.engine.info.backend,
     tier: w.engine.info.tier,
@@ -319,6 +321,7 @@ async function benchDemo({ seconds }) {
     triangles: r.info.render.triangles,
     textures: r.info.memory.textures,
     geometries: r.info.memory.geometries,
+    gpuTiming,
   };
 }
 
@@ -349,7 +352,13 @@ async function runTier(args, tier, browserInfo) {
   const browser = await chromium.launch({
     headless: !args.headed,
     executablePath: resolveChromePath(),
-    args: [...(args.headed ? [] : ['--headless=new']), ...launchArgs],
+    args: [
+      ...(args.headed ? [] : ['--headless=new']),
+      ...launchArgs,
+      ...(new URL(args.url).searchParams.has('gputime')
+        ? ['--enable-dawn-features=allow_unsafe_apis', '--enable-webgpu-developer-features']
+        : []),
+    ],
   });
   const gpu = await gpuReport(browser);
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
@@ -358,8 +367,11 @@ async function runTier(args, tier, browserInfo) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  const query = `?input=synthetic&quality=${tier}${args.webgl ? '&webgl' : ''}`;
-  await page.goto(new URL(query, args.url).href);
+  const url = new URL(args.url);
+  url.searchParams.set('input', 'synthetic');
+  url.searchParams.set('quality', tier);
+  if (args.webgl) url.searchParams.set('webgl', '');
+  await page.goto(url.href);
   await page.getByTestId('menu-fight').waitFor({ state: 'visible', timeout: 120_000 });
   const adapter = await page.evaluate(async () => {
     const a = navigator.gpu
@@ -481,6 +493,11 @@ async function main() {
     console.log(
       `${tier.padEnd(6)} ${t.backend} ${t.pixels.join('x')} mean ${t.meanMs} ms p95 ${t.p95Ms} ms · ` +
         `${(t.downloadBytes / 1e6).toFixed(1)} MB · GPU +${t.gpuMemoryMiB?.demo ?? '?'} MiB · ${t.drawCalls} draws` +
+        (t.gpuTiming?.available
+          ? ` · GPU ms ${t.gpuTiming.meanTotalMs} total scene ${t.gpuTiming.passes.scene ?? '-'} GTAO ${t.gpuTiming.passes.gtao ?? '-'} bloom ${t.gpuTiming.passes.bloom ?? '-'} TRAA ${t.gpuTiming.passes.traa ?? '-'} post ${t.gpuTiming.passes.post ?? '-'}`
+          : t.gpuTiming?.reason
+            ? ` · GPU ms unavailable: ${t.gpuTiming.reason}`
+            : '') +
         (t.errors.length ? ` · ${t.errors.length} errors` : ''),
     );
   }

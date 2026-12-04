@@ -260,6 +260,7 @@ export function makeGlove(color: number, left: boolean): THREE.Mesh {
   if (logoMaterial) {
     const addLogo = (geometry: THREE.BufferGeometry, y: number) => {
       const logo = new THREE.Mesh(geometry, logoMaterial);
+      logo.name = 'KESTREL glove logo';
       logo.position.set(0, y, -0.074);
       if (!left) logo.scale.x = -1;
       logo.renderOrder = 1;

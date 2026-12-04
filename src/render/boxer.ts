@@ -384,6 +384,14 @@ export class Boxer {
     this.update(0);
   }
 
+  setBrandingVisible(visible: boolean): void {
+    this.root.traverse((object) => {
+      if (object.name === 'KESTREL glove logo' || object.name.endsWith('waistband lettering')) {
+        object.visible = visible;
+      }
+    });
+  }
+
   /**
    * Skin: physical material with a subtle sheen and a sweat clearcoat that builds over the fight, plus
    * procedural bruising (reddening → purple swelling) painted in bind-pose space so it sticks to the rig.

@@ -121,6 +121,9 @@ export class World {
     this.second = new Boxer(assets, { fighter: 1, gloveColor: 0x1b3fa6, trunkTint: 0x22478d });
     this.second.root.position.set(0, 0, 0.5);
     this.second.root.visible = false;
+    const showBranding = this.engine.info.tier !== 'low';
+    this.opponent.setBrandingVisible(showBranding);
+    this.second.setBrandingVisible(showBranding);
     this.scene.add(this.opponent.root, this.second.root);
     this.arena.contact.casters = [this.opponent, this.second];
     this.gloves = new FirstPersonGloves(this.camera);
@@ -412,11 +415,17 @@ export class World {
     if (this.tierCooldown > 0 || ft.length < 60 || document.hidden || this.fixedTier) return;
     const i = TIERS.indexOf(this.engine.info.tier);
     if (avg > 20.5 && i < TIERS.length - 1) {
-      this.engine.setTier(TIERS[i + 1]!);
+      const tier = TIERS[i + 1]!;
+      this.engine.setTier(tier);
+      this.opponent.setBrandingVisible(tier !== 'low');
+      this.second.setBrandingVisible(tier !== 'low');
       this.tierCooldown = 4;
       ft.length = 0;
     } else if (avg < 14 && i > TIERS.indexOf(AUTO_TIER) && this.tierCooldown < -20) {
-      this.engine.setTier(TIERS[i - 1]!);
+      const tier = TIERS[i - 1]!;
+      this.engine.setTier(tier);
+      this.opponent.setBrandingVisible(tier !== 'low');
+      this.second.setBrandingVisible(tier !== 'low');
       this.tierCooldown = 6;
       ft.length = 0;
     }
