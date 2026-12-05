@@ -87,6 +87,7 @@ export class Arena {
   readonly bounce = new ArenaBounce();
   private readonly flashBurst = uniform(0);
   private readonly ledBoards: THREE.MeshBasicMaterial[] = [];
+  private ledBoardTexture?: THREE.Texture;
   private readonly boardScreens: THREE.Mesh[] = [];
   private readonly boardPortraitMode = uniform(0);
   private readonly boardPortraitIndex = uniform(0);
@@ -95,6 +96,7 @@ export class Arena {
   private shadowTurn = 0;
   private boardElapsed = 0;
   private boardLastSecond = -1;
+  private boardDisplayState = '0:0';
   private boardCanvas?: HTMLCanvasElement;
   private boardContext?: CanvasRenderingContext2D;
   private boardTexture?: THREE.CanvasTexture;
@@ -125,10 +127,11 @@ export class Arena {
   private readonly refereeAppliedPosition = new THREE.Vector3();
   private refereeAppliedYaw = 0;
   private refereeTransformInitialized = false;
+  private refereeVisible = true;
   /** Fighter contact shadows on the canvas. */
   readonly contact = new ContactShadows(RING_FLOOR);
   private readonly lightCones: THREE.Mesh[] = [];
-  private readonly tieredArenaGroups: THREE.Group[] = [];
+  private readonly tieredArenaGroups: THREE.Object3D[] = [];
   crowd!: Crowd;
   readonly ringsidePeople: RingsidePerson[] = [];
   private readonly photographers: RingsidePerson[] = [];
@@ -191,11 +194,14 @@ export class Arena {
   }
 
   setRefereeVisible(visible: boolean): void {
+    if (this.refereeVisible === visible) return;
+    this.refereeVisible = visible;
+    this.refereeTransformInitialized = false;
     this.crowd.setRefereeVisible(visible);
   }
 
   private updateReferee(dt: number): void {
-    if (!this.refereeFighters) return;
+    if (!this.refereeVisible || !this.refereeFighters) return;
     const [first, second] = this.refereeFighters;
     first.getWorldPosition(this.refereeFirst);
     second.getWorldPosition(this.refereeSecond);
@@ -308,6 +314,14 @@ export class Arena {
     }
     renderer.setRenderTarget(previousTarget);
 
+    const frameGeometries: THREE.BufferGeometry[] = [];
+    const frameMaterial = new THREE.MeshStandardMaterial({
+      color: 0x292a32,
+      metalness: 0.72,
+      roughness: 0.38,
+    });
+    const posterGeometry = new THREE.PlaneGeometry(1.3, 2.6);
+
     for (const [index, fighter] of fighters.entries()) {
       const target = targets[index]!;
       const label = portraitLabelTexture(
@@ -319,6 +333,7 @@ export class Arena {
 
       const banner = new THREE.Group();
       banner.position.set(index === 0 ? -5.55 : 5.55, 4.55, index === 0 ? 5.5 : -7.35);
+      banner.updateMatrix();
       const widthMeters = 1.3;
       const heightMeters = 2.6;
       const frameParts = [
@@ -328,11 +343,9 @@ export class Arena {
         new THREE.BoxGeometry(0.018, 0.45, 0.018).translate(-0.43, heightMeters / 2 + 0.34, 0),
         new THREE.BoxGeometry(0.018, 0.45, 0.018).translate(0.43, heightMeters / 2 + 0.34, 0),
       ];
-      const frame = new THREE.Mesh(
-        mergeGeometries(frameParts)!,
-        new THREE.MeshStandardMaterial({ color: 0x292a32, metalness: 0.72, roughness: 0.38 }),
-      );
-      banner.add(frame);
+      const frameGeometry = mergeGeometries(frameParts)!;
+      frameGeometry.applyMatrix4(banner.matrix);
+      frameGeometries.push(frameGeometry);
       for (const part of frameParts) part.dispose();
 
       const posterMaterial = new THREE.MeshBasicNodeMaterial({
@@ -343,12 +356,23 @@ export class Arena {
       const portraitColor = texture(target.texture, vec2(posterUv.x, float(1).sub(posterUv.y)));
       const labelColor = texture(label, uv());
       posterMaterial.colorNode = mix(portraitColor.rgb, labelColor.rgb, labelColor.a);
-      const poster = new THREE.Mesh(new THREE.PlaneGeometry(widthMeters, heightMeters), posterMaterial);
+      const poster = new THREE.Mesh(posterGeometry, posterMaterial);
       poster.position.z = 0.034;
       banner.add(poster);
+      freezeStaticTransforms(banner);
       this.group.add(banner);
       banner.visible = this.tier !== 'low';
       this.tieredArenaGroups.push(banner);
+    }
+
+    const mergedFrames = mergeGeometries(frameGeometries, false);
+    for (const geometry of frameGeometries) geometry.dispose();
+    if (mergedFrames) {
+      const frames = new THREE.Mesh(mergedFrames, frameMaterial);
+      freezeStaticTransforms(frames);
+      frames.visible = this.tier !== 'low';
+      this.group.add(frames);
+      this.tieredArenaGroups.push(frames);
     }
 
     this.installBoardPortraitMaterial();
@@ -1163,21 +1187,22 @@ export class Arena {
     // Glowing LED ribbon boards around the first row.
     const led = bannerTexture('COUCH ARENA|★|FIGHT NIGHT|★', '#1a0610', '#ff3b5c', 2048, 128);
     led.wrapS = THREE.RepeatWrapping;
+    led.repeat.set(3, 1);
+    led.needsUpdate = true;
+    this.ledBoardTexture = led;
     const ledMat = new THREE.MeshBasicNodeMaterial();
     ledMat.colorNode = mix(vec3(0.02), vec3(1.6, 0.5, 0.6), float(1)).mul(vec3(1).mul(float(0.9)));
     const ledGroup = new THREE.Group();
     for (let side = 0; side < 4; side++) {
       const a = (side * Math.PI) / 2;
-      const t = led.clone();
-      t.repeat.set(3, 1);
-      t.needsUpdate = true;
-      const mat = new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color(2.2, 2.2, 2.2) });
+      const mat = new THREE.MeshBasicMaterial({ map: led, color: new THREE.Color(2.2, 2.2, 2.2) });
       this.ledBoards.push(mat);
       const board = new THREE.Mesh(new THREE.PlaneGeometry(12, 0.5), mat);
       board.position.set(Math.sin(a) * 5.7, -PLATFORM_H + 0.3, Math.cos(a) * 5.7);
       board.rotation.y = a + Math.PI;
       ledGroup.add(board);
     }
+    freezeStaticTransforms(ledGroup);
     this.group.add(ledGroup);
     this.tieredArenaGroups.push(ledGroup);
     ledMat.dispose();
@@ -1278,6 +1303,7 @@ export class Arena {
     tunnel.add(runway);
     tunnel.position.set(-8.7, 0, 0);
     tunnel.rotation.y = Math.PI / 2;
+    freezeStaticTransforms(tunnel);
     this.group.add(tunnel);
     this.tieredArenaGroups.push(tunnel);
   }
@@ -1302,20 +1328,25 @@ export class Arena {
       color: new THREE.Color(1.5, 1.5, 1.5),
       toneMapped: false,
     });
-    const screen = new THREE.PlaneGeometry(2.73, 0.94);
+    const screenParts: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 4; i++) {
       const a = (i * Math.PI) / 2;
-      const face = new THREE.Mesh(screen, glass);
-      face.position.set(Math.sin(a) * 1.456, 0, Math.cos(a) * 1.456);
-      face.rotation.y = a;
-      board.add(face);
-      this.boardScreens.push(face);
+      const screen = new THREE.PlaneGeometry(2.73, 0.94);
+      screen.rotateY(a);
+      screen.translate(Math.sin(a) * 1.456, 0, Math.cos(a) * 1.456);
+      screenParts.push(screen);
     }
+    const screenGeometry = mergeGeometries(screenParts, false)!;
+    for (const part of screenParts) part.dispose();
+    const screen = new THREE.Mesh(screenGeometry, glass);
+    board.add(screen);
+    this.boardScreens.push(screen);
     const glow = new THREE.PointLight(0x7caaff, 5, 14, 1.5);
     glow.position.y = -0.15;
     board.add(glow);
     this.boardGlow = glow;
     this.emitters.push(glow);
+    freezeStaticTransforms(board);
     this.group.add(board);
     this.tieredArenaGroups.push(board);
     this.drawVideoBoard(0, 0);
@@ -1403,8 +1434,17 @@ export class Arena {
     this.boardLastSecond = second;
     const mode = Math.floor(this.boardElapsed / 6) % 3;
     const portraitIndex = Math.floor(this.boardElapsed / 3) % 2;
-    this.boardPortraitMode.value = mode === 0 ? 1 : 0;
-    this.boardPortraitIndex.value = portraitIndex;
+    const remaining = Math.max(0, 180 - Math.floor(this.boardElapsed));
+    const sponsorIndex = Math.floor(this.boardElapsed / 2) % 3;
+    const displayState =
+      mode === 0 ? `0:${portraitIndex}` : mode === 1 ? `1:${remaining}` : `2:${sponsorIndex}`;
+    if (displayState === this.boardDisplayState) return;
+    this.boardDisplayState = displayState;
+    const portraitMode = mode === 0 ? 1 : 0;
+    if (this.boardPortraitMode.value !== portraitMode) this.boardPortraitMode.value = portraitMode;
+    if (portraitMode && this.boardPortraitIndex.value !== portraitIndex) {
+      this.boardPortraitIndex.value = portraitIndex;
+    }
     this.drawVideoBoard(mode, portraitIndex);
   }
 
@@ -1456,10 +1496,20 @@ export class Arena {
     bounce.update(dt, this.excitement.value);
     this.flashBurst.value = bounce.flash;
     for (const [side, board] of this.ledBoards.entries()) {
-      board.color.setScalar(2.2 * bounce.ledBrightness[side]!);
-      board.map!.offset.x = (board.map!.offset.x + dt * 0.04) % 1;
+      const brightness = 2.2 * bounce.ledBrightness[side]!;
+      if (board.color.r !== brightness) board.color.setScalar(brightness);
+    }
+    if (this.ledBoardTexture) {
+      this.ledBoardTexture.offset.x = (this.ledBoardTexture.offset.x + dt * 0.04) % 1;
     }
   }
+}
+
+function freezeStaticTransforms(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    object.updateMatrix();
+    object.matrixAutoUpdate = false;
+  });
 }
 
 /** Replaces UVs with axis-aligned world-space projections (dominant normal axis), `tile` metres per repeat. */
