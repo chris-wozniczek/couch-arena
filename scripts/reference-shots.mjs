@@ -308,22 +308,41 @@ async function benchDemo({ seconds }) {
   await new Promise((r) => setTimeout(r, 3000));
   await w.engine.resetGpuTiming();
   const samples = [];
+  const cpuSamples = [];
+  const originalFrame = w.frame;
+  const hadOwnFrame = Object.prototype.hasOwnProperty.call(w, 'frame');
+  w.frame = function (...args) {
+    const start = performance.now();
+    try {
+      return originalFrame.apply(this, args);
+    } finally {
+      cpuSamples.push(performance.now() - start);
+    }
+  };
   const realNow = window.__refClock.realNow;
-  await new Promise((resolveBench) => {
-    let last = realNow();
-    const end = last + seconds * 1000;
-    const tick = () => {
-      const now = realNow();
-      samples.push(now - last);
-      last = now;
-      if (now < end) requestAnimationFrame(tick);
-      else resolveBench();
-    };
-    requestAnimationFrame(tick);
-  });
+  try {
+    await new Promise((resolveBench) => {
+      let last = realNow();
+      const end = last + seconds * 1000;
+      const tick = () => {
+        const now = realNow();
+        samples.push(now - last);
+        last = now;
+        if (now < end) requestAnimationFrame(tick);
+        else resolveBench();
+      };
+      requestAnimationFrame(tick);
+    });
+  } finally {
+    if (hadOwnFrame) w.frame = originalFrame;
+    else delete w.frame;
+  }
+  if (!samples.length || !cpuSamples.length) throw new Error('No frame timing samples collected');
   samples.sort((a, b) => a - b);
-  const q = (p) => samples[Math.min(samples.length - 1, Math.floor(p * samples.length))];
+  cpuSamples.sort((a, b) => a - b);
+  const q = (values, p) => values[Math.min(values.length - 1, Math.floor(p * values.length))];
   const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
+  const cpuMean = cpuSamples.reduce((a, b) => a + b, 0) / cpuSamples.length;
   const r = w.engine.renderer;
   const gpuTiming = await w.engine.gpuTimingSnapshot();
   return {
@@ -332,8 +351,11 @@ async function benchDemo({ seconds }) {
     pixels: [r.domElement.width, r.domElement.height],
     frames: samples.length,
     meanMs: +mean.toFixed(2),
-    p50Ms: +q(0.5).toFixed(2),
-    p95Ms: +q(0.95).toFixed(2),
+    p50Ms: +q(samples, 0.5).toFixed(2),
+    p95Ms: +q(samples, 0.95).toFixed(2),
+    cpuFrames: cpuSamples.length,
+    cpuStepRenderMeanMs: +cpuMean.toFixed(2),
+    cpuStepRenderP95Ms: +q(cpuSamples, 0.95).toFixed(2),
     drawCalls: r.info.render.drawCalls,
     triangles: r.info.render.triangles,
     textures: r.info.memory.textures,
@@ -508,7 +530,8 @@ async function main() {
     tiers[tier] = await runTier(args, tier, browserInfo);
     const t = tiers[tier];
     console.log(
-      `${tier.padEnd(6)} ${t.backend} ${t.pixels.join('x')} mean ${t.meanMs} ms p95 ${t.p95Ms} ms · ` +
+      `${tier.padEnd(6)} ${t.backend} ${t.pixels.join('x')} rAF mean ${t.meanMs} ms p95 ${t.p95Ms} ms · ` +
+        `CPU step+render mean ${t.cpuStepRenderMeanMs} ms p95 ${t.cpuStepRenderP95Ms} ms · ` +
         `${(t.downloadBytes / 1e6).toFixed(1)} MB · GPU +${t.gpuMemoryMiB?.demo ?? '?'} MiB · ${t.drawCalls} draws` +
         (t.gpuTiming?.available
           ? ` · GPU ms ${t.gpuTiming.meanTotalMs} total scene ${t.gpuTiming.passes.scene ?? '-'} GTAO ${t.gpuTiming.passes.gtao ?? '-'} bloom ${t.gpuTiming.passes.bloom ?? '-'} TRAA ${t.gpuTiming.passes.traa ?? '-'} post ${t.gpuTiming.passes.post ?? '-'}`
