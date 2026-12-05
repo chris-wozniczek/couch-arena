@@ -51,6 +51,8 @@ export const RING_FLOOR = 0;
 const PLATFORM_H = 1.1;
 const ROPE_HEIGHTS = [0.46, 0.77, 1.08, 1.39];
 const ROPE_RADIUS = 0.028;
+const REFEREE_POSITION_EPSILON_SQ = 1e-6;
+const REFEREE_YAW_EPSILON = 0.001;
 const STANDS: Stands = {
   rows: 14,
   dist: (r) => 6.2 + r * 0.9,
@@ -120,9 +122,13 @@ export class Arena {
   private readonly refereePositive = new THREE.Vector3();
   private readonly refereeNegative = new THREE.Vector3();
   private refereeYaw = Math.PI / 2;
+  private readonly refereeAppliedPosition = new THREE.Vector3();
+  private refereeAppliedYaw = 0;
+  private refereeTransformInitialized = false;
   /** Fighter contact shadows on the canvas. */
   readonly contact = new ContactShadows(RING_FLOOR);
   private readonly lightCones: THREE.Mesh[] = [];
+  private readonly tieredArenaGroups: THREE.Group[] = [];
   crowd!: Crowd;
   readonly ringsidePeople: RingsidePerson[] = [];
   private readonly photographers: RingsidePerson[] = [];
@@ -181,6 +187,7 @@ export class Arena {
 
   setRefereeFighters(first: THREE.Object3D, second: THREE.Object3D): void {
     this.refereeFighters = [first, second];
+    this.refereeTransformInitialized = false;
   }
 
   setRefereeVisible(visible: boolean): void {
@@ -224,7 +231,20 @@ export class Arena {
     this.refereePerson.y = this.refereePosition.y;
     this.refereePerson.z = this.refereePosition.z;
     this.refereePerson.yaw = this.refereeYaw;
-    this.crowd.updateRefereeTransform(this.refereePosition, this.refereeYaw);
+    const yawError = Math.atan2(
+      Math.sin(this.refereeYaw - this.refereeAppliedYaw),
+      Math.cos(this.refereeYaw - this.refereeAppliedYaw),
+    );
+    if (
+      !this.refereeTransformInitialized ||
+      this.refereePosition.distanceToSquared(this.refereeAppliedPosition) > REFEREE_POSITION_EPSILON_SQ ||
+      Math.abs(yawError) > REFEREE_YAW_EPSILON
+    ) {
+      this.crowd.updateRefereeTransform(this.refereePosition, this.refereeYaw);
+      this.refereeAppliedPosition.copy(this.refereePosition);
+      this.refereeAppliedYaw = this.refereeYaw;
+      this.refereeTransformInitialized = true;
+    }
   }
 
   async bakeFighterBanners(
@@ -327,6 +347,8 @@ export class Arena {
       poster.position.z = 0.034;
       banner.add(poster);
       this.group.add(banner);
+      banner.visible = this.tier !== 'low';
+      this.tieredArenaGroups.push(banner);
     }
 
     this.installBoardPortraitMaterial();
@@ -1143,6 +1165,7 @@ export class Arena {
     led.wrapS = THREE.RepeatWrapping;
     const ledMat = new THREE.MeshBasicNodeMaterial();
     ledMat.colorNode = mix(vec3(0.02), vec3(1.6, 0.5, 0.6), float(1)).mul(vec3(1).mul(float(0.9)));
+    const ledGroup = new THREE.Group();
     for (let side = 0; side < 4; side++) {
       const a = (side * Math.PI) / 2;
       const t = led.clone();
@@ -1153,12 +1176,15 @@ export class Arena {
       const board = new THREE.Mesh(new THREE.PlaneGeometry(12, 0.5), mat);
       board.position.set(Math.sin(a) * 5.7, -PLATFORM_H + 0.3, Math.cos(a) * 5.7);
       board.rotation.y = a + Math.PI;
-      this.group.add(board);
+      ledGroup.add(board);
     }
+    this.group.add(ledGroup);
+    this.tieredArenaGroups.push(ledGroup);
     ledMat.dispose();
   }
 
   private buildWalkoutTunnel(): void {
+    const tunnel = new THREE.Group();
     const floorY = -PLATFORM_H - 0.1;
     const width = 3.9;
     const height = 2.8;
@@ -1173,7 +1199,7 @@ export class Arena {
       new THREE.MeshBasicMaterial({ color: 0x080a12, side: THREE.DoubleSide }),
     );
     recess.position.set(0, floorY + height / 2, backZ);
-    this.group.add(recess);
+    tunnel.add(recess);
 
     const frameParts = [
       new THREE.BoxGeometry(width, 0.1, 0.12).translate(0, topY, frontZ),
@@ -1188,7 +1214,7 @@ export class Arena {
       }),
     );
     this.emitters.push(frame);
-    this.group.add(frame);
+    tunnel.add(frame);
     for (const part of frameParts) part.dispose();
 
     const haze = new THREE.Mesh(
@@ -1206,7 +1232,7 @@ export class Arena {
     );
     haze.position.set(0, floorY + 1.45, backZ + 0.16);
     this.tunnelHazeMaterial = haze.material as THREE.MeshBasicMaterial;
-    this.group.add(haze);
+    tunnel.add(haze);
 
     const lettering = bannerTexture('COUCH ARENA', '#080d18', '#dceaff', 1024, 128);
     const sign = new THREE.Mesh(
@@ -1218,7 +1244,7 @@ export class Arena {
       }),
     );
     sign.position.set(0, topY + 0.27, frontZ);
-    this.group.add(sign);
+    tunnel.add(sign);
 
     const runway = new THREE.Mesh(
       new THREE.PlaneGeometry(6.4, 7.0),
@@ -1226,7 +1252,9 @@ export class Arena {
     );
     runway.rotation.x = -Math.PI / 2;
     runway.position.set(0, floorY + 0.018, centerZ + 0.5);
-    this.group.add(runway);
+    tunnel.add(runway);
+    this.group.add(tunnel);
+    this.tieredArenaGroups.push(tunnel);
   }
 
   private buildVideoBoard(): void {
@@ -1264,6 +1292,7 @@ export class Arena {
     this.boardGlow = glow;
     this.emitters.push(glow);
     this.group.add(board);
+    this.tieredArenaGroups.push(board);
     this.drawVideoBoard(0, 0);
   }
 
@@ -1357,6 +1386,7 @@ export class Arena {
   setTier(tier: QualityTier): void {
     if (tier === this.tier) return;
     this.tier = tier;
+    for (const group of this.tieredArenaGroups) group.visible = tier !== 'low';
     this.floorReflections.visible = tier !== 'low';
     this.crowd.setTier(tier);
     if (this.boardGlow) this.boardGlow.visible = tier !== 'low';

@@ -166,7 +166,9 @@ export class Engine {
 
   private applyTier(): void {
     const { tier } = this.info;
-    if (this.aoPass) this.aoPass.resolutionScale = tier === 'medium' ? 0.35 : 0.55;
+    if (this.aoPass) {
+      this.aoPass.resolutionScale = tier === 'low' ? 0.55 : 0.25;
+    }
     this.bloomPass?.setResolutionScale(tier === 'medium' ? 0.3 : 0.5);
     this.resize();
   }
