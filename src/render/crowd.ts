@@ -1081,6 +1081,11 @@ export class Crowd {
     this.hitStrength.value = Math.min(1, Math.max(current, strength));
   }
 
+  calm(): void {
+    this.hitAt.value = this.clock.value - 10;
+    this.hitStrength.value = 0;
+  }
+
   setTier(tier: QualityTier): void {
     if (tier !== this.tier && this.archetypes) this.useArchetypes(this.archetypes, tier);
     this.tier = tier;

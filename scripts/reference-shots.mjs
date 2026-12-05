@@ -211,9 +211,10 @@ export async function renderShot({ shot }) {
     hit: 0.95,
     crowd: 0.8,
     replay: 0.9,
-    wide: 0.45,
+    wide: 0.05,
   }[shot];
   w.arena.excitement.value = excitement;
+  if (shot === 'wide') w.arena.calmCrowd();
   const step = (dt) => {
     clock.t += dt * 1000;
     w.opponent.update(dt);

@@ -1440,6 +1440,10 @@ export class Arena {
     this.bounce.hit(strength);
   }
 
+  calmCrowd(): void {
+    this.crowd.calm();
+  }
+
   update(dt: number, excitementTarget: number): void {
     this.excitement.value += (excitementTarget - this.excitement.value) * Math.min(1, dt * 1.5);
     this.crowd.update(dt);
