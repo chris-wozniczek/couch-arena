@@ -293,6 +293,8 @@ export class Boxer {
   private foreLen = 0.245;
   private gloveL: THREE.Mesh;
   private gloveR: THREE.Mesh;
+  private readonly gloveClipLeft = uniform(new THREE.Vector3(0, -1000, 0));
+  private readonly gloveClipRight = uniform(new THREE.Vector3(0, -1000, 0));
   private target = new THREE.Vector3(0, 1.6, 1);
   private breathe = Math.random() * 10;
   private readonly spray = new THREE.InstancedMesh(sprayGeometry, sprayMaterial, SPRAY_COUNT);
@@ -419,6 +421,12 @@ export class Boxer {
     m.sheenRoughness = 0.68;
     m.sheenColor = new THREE.Color(0xb4aa9c);
     const bodySkin = src.name === 'body';
+    if (bodySkin) {
+      m.opacityNode = tslSmoothstep(0.14, 0.16, positionWorld.sub(this.gloveClipLeft).length()).mul(
+        tslSmoothstep(0.14, 0.16, positionWorld.sub(this.gloveClipRight).length()),
+      );
+      m.alphaTest = 0.5;
+    }
     if (src.normalMap) poreMap ??= noiseNormalMap(128, 40, 1.9, 21);
     const p = uniform(bind.clone()).mul(vec4(positionGeometry, 1)).xyz;
     const grain = mx_noise_float(p.mul(70)).mul(0.35).add(0.75);
@@ -1110,6 +1118,7 @@ export class Boxer {
     const ep = lower.getWorldPosition(new THREE.Vector3());
     const fwd = hp.clone().sub(ep).normalize();
     const pos = hp.clone().addScaledVector(fwd, this.gloveInset);
+    (hand === 'left' ? this.gloveClipLeft : this.gloveClipRight).value.copy(pos);
     this.root.worldToLocal(pos);
     g.position.copy(pos);
     // Knuckles along the forearm; roll turns the fist over (root frame: +y up, +z toward the opponent).

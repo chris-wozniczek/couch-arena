@@ -52,6 +52,21 @@ function oval(x: number, y: number, z: number, pitch = 0): THREE.Vector3[] {
   });
 }
 
+function tapeBand(height: number, z: number, radiusOffset = 0): THREE.BufferGeometry {
+  const geometry = new THREE.CylinderGeometry(
+    0.061 + radiusOffset,
+    0.066 + radiusOffset,
+    height,
+    48,
+    1,
+    true,
+  );
+  geometry.rotateX(Math.PI / 2);
+  geometry.scale(1, 0.94, 1);
+  geometry.translate(0, 0, z);
+  return geometry;
+}
+
 let geometry: THREE.BufferGeometry | undefined;
 
 /** Knuckles +z, back of hand +y, left thumb −x; right-hand meshes mirror x. */
@@ -77,19 +92,15 @@ export function gloveGeometry(): THREE.BufferGeometry {
   thumb.rotateY(0.33);
   thumb.scale(0.94, 0.76, 1.08);
   thumb.translate(-0.049, -0.021, -0.002);
-  const cuff = new THREE.CylinderGeometry(0.047, 0.055, 0.083, 24, 1, true);
+  const cuff = new THREE.CylinderGeometry(0.052, 0.061, 0.104, 24, 1, false);
   cuff.rotateX(Math.PI / 2);
   cuff.scale(1, 0.93, 1);
-  cuff.translate(0, 0, -0.0745);
-  const wrap = new THREE.CylinderGeometry(0.05, 0.055, 0.043, 24, 1, true);
-  wrap.rotateX(Math.PI / 2);
-  wrap.scale(1, 0.94, 1);
-  wrap.translate(0, 0, -0.1355);
-  const wraps: THREE.BufferGeometry[] = [wrap];
-  for (let i = 0; i < 4; i++) {
-    const radius = 0.055 - i * 0.001;
-    wraps.push(tube(oval(radius, radius * 0.94, -0.153 + 0.01 * i, 0.009), 0.0014));
-  }
+  cuff.translate(0, 0, -0.09);
+  const wraps: THREE.BufferGeometry[] = [
+    tapeBand(0.043, -0.1355),
+    tapeBand(0.016, -0.149, 0.001),
+    tapeBand(0.016, -0.122, 0.001),
+  ];
 
   const panel = (a: number, z: number) => pad(Math.cos(a), Math.sin(a), z);
   const line = Array.from({ length: 24 }, (_, i) => {
@@ -97,21 +108,6 @@ export function gloveGeometry(): THREE.BufferGeometry {
     return panel(a, 0.049 + Math.sin(a) * 0.018);
   });
   const seams: THREE.BufferGeometry[] = [tube(line, 0.0015), tube(oval(0.055, 0.051, -0.115), 0.0021, true)];
-  const lacePanel = new THREE.BoxGeometry(0.047, 0.006, 0.074, 1, 1, 1);
-  lacePanel.rotateX(-0.08);
-  lacePanel.translate(0, -0.047, -0.072);
-  seams.push(lacePanel);
-  for (let i = 0; i < 5; i++) {
-    const z = -0.104 + i * 0.012;
-    const y = -0.052 + i * 0.00085;
-    wraps.push(tube([new THREE.Vector3(-0.017, y, z), new THREE.Vector3(0.017, y, z + 0.009)], 0.00155));
-    wraps.push(
-      tube(
-        [new THREE.Vector3(0.017, y - 0.001, z), new THREE.Vector3(-0.017, y - 0.001, z + 0.009)],
-        0.00155,
-      ),
-    );
-  }
   for (let i = 0; i < 17; i++) {
     const a = -0.37 + i * 0.235;
     const stitch = [panel(a, 0.042 + Math.sin(a) * 0.018), panel(a + 0.061, 0.043 + Math.sin(a) * 0.018)];
@@ -170,7 +166,10 @@ export function leatherMaterial(color: number): THREE.MeshPhysicalNodeMaterial {
   return m;
 }
 
-const wrapMaterial = new THREE.MeshStandardMaterial({ color: 0xf2efe7, roughness: 0.92 });
+const wrapMaterial = new THREE.MeshStandardNodeMaterial({ color: 0xf0ede5, roughness: 0.97 });
+const tapeEdge = smoothstep(0.146, 0.158, positionGeometry.z.abs()).mul(0.4);
+wrapMaterial.colorNode = materialColor.rgb.mul(tapeEdge.mul(-0.14).add(1));
+wrapMaterial.roughnessNode = materialRoughness.add(tapeEdge.mul(0.02));
 const gloveMaterials = new Map<number, THREE.Material[]>();
 const gloveLogoGeometry = new THREE.PlaneGeometry(0.074, 0.022);
 gloveLogoGeometry.rotateZ(Math.PI);
