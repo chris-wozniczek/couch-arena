@@ -422,10 +422,12 @@ export class Boxer {
     m.sheenColor = new THREE.Color(0xb4aa9c);
     const bodySkin = src.name === 'body';
     if (bodySkin) {
-      m.opacityNode = tslSmoothstep(0.14, 0.16, positionWorld.sub(this.gloveClipLeft).length()).mul(
+      const gloveClipAlpha = tslSmoothstep(0.14, 0.16, positionWorld.sub(this.gloveClipLeft).length()).mul(
         tslSmoothstep(0.14, 0.16, positionWorld.sub(this.gloveClipRight).length()),
       );
-      m.alphaTest = 0.5;
+      m.opacityNode = gloveClipAlpha;
+      m.maskNode = gloveClipAlpha.greaterThan(0.5);
+      m.alphaTest = 0;
     }
     if (src.normalMap) poreMap ??= noiseNormalMap(128, 40, 1.9, 21);
     const p = uniform(bind.clone()).mul(vec4(positionGeometry, 1)).xyz;
