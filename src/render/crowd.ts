@@ -789,8 +789,9 @@ export class Crowd {
   private shade(albedo: V3, material: THREE.MeshStandardNodeMaterial) {
     const y = positionWorld.y;
     const radial = positionWorld.x.mul(positionWorld.x).add(positionWorld.z.mul(positionWorld.z)).pow(0.5);
+    const farRows = smoothstep(6.2, 17.9, radial);
     const falloff = float(1).sub(y.add(1.1).div(5.8).clamp(0, 0.72));
-    const distanceFalloff = float(1).sub(smoothstep(6.2, 17.9, radial).mul(0.15));
+    const distanceFalloff = float(1).sub(farRows.mul(0.15));
     const heightLight = float(1).sub(smoothstep(0.6, 5.8, y).mul(0.38));
     material.colorNode = albedo.mul(falloff).mul(distanceFalloff);
     const spill = albedo
@@ -808,7 +809,7 @@ export class Crowd {
       .add(0.65)
       .clamp(0.2, 1.2);
     const house = albedo
-      .mul(vec3(0.13, 0.07, 0.03))
+      .mul(vec3(farRows.mul(0.2).add(0.13), 0.07, 0.03))
       .mul(heightLight)
       .mul(distanceFalloff)
       .mul(pool);
