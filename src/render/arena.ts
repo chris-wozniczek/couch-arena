@@ -57,7 +57,7 @@ const STANDS: Stands = {
   rows: 14,
   dist: (r) => 6.2 + r * 0.9,
   seat: (r) => -PLATFORM_H + 0.45 + r * 0.42,
-  blocksSlot: (x, _y, z) => Math.abs(x) < 3.2 && z > 5.0 && z < 10.2,
+  blocksSlot: (x, _y, z) => x < -5.9 && x > -11.3 && Math.abs(z) < 2.2,
   extraSlots: 40,
 };
 
@@ -1186,30 +1186,48 @@ export class Arena {
   private buildWalkoutTunnel(): void {
     const tunnel = new THREE.Group();
     const floorY = -PLATFORM_H - 0.1;
-    const width = 3.9;
-    const height = 2.8;
-    const depth = 2.3;
-    const centerZ = 6.2;
+    const width = 4;
+    const height = 3.2;
+    const depth = 5;
+    const centerZ = 0;
     const frontZ = centerZ + depth / 2;
     const backZ = centerZ - depth / 2;
     const topY = floorY + height;
 
-    const recess = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, height),
-      new THREE.MeshBasicMaterial({ color: 0x080a12, side: THREE.DoubleSide }),
+    const shellParts = [
+      new THREE.BoxGeometry(0.14, height, depth).translate(-width / 2 + 0.07, floorY + height / 2, centerZ),
+      new THREE.BoxGeometry(0.14, height, depth).translate(width / 2 - 0.07, floorY + height / 2, centerZ),
+      new THREE.BoxGeometry(width, 0.16, depth).translate(0, topY - 0.08, centerZ),
+      new THREE.BoxGeometry(width, 0.12, depth).translate(0, floorY + 0.06, centerZ),
+      new THREE.BoxGeometry(width, height, 0.14).translate(0, floorY + height / 2, backZ),
+    ];
+    const shell = new THREE.Mesh(
+      mergeGeometries(shellParts)!,
+      new THREE.MeshStandardMaterial({ color: 0x151821, roughness: 0.9, metalness: 0.08 }),
     );
-    recess.position.set(0, floorY + height / 2, backZ);
+    shell.receiveShadow = true;
+    tunnel.add(shell);
+    for (const part of shellParts) part.dispose();
+
+    const recess = new THREE.Mesh(
+      new THREE.PlaneGeometry(width - 0.4, height - 0.35),
+      new THREE.MeshBasicMaterial({ color: 0x05070c, side: THREE.DoubleSide }),
+    );
+    recess.position.set(0, floorY + height / 2, backZ + 0.08);
     tunnel.add(recess);
+    const rearLight = new THREE.PointLight(0xffa65e, 0.8, 4.5, 2);
+    rearLight.position.set(0, floorY + 1.85, backZ + 0.35);
+    tunnel.add(rearLight);
 
     const frameParts = [
-      new THREE.BoxGeometry(width, 0.1, 0.12).translate(0, topY, frontZ),
-      new THREE.BoxGeometry(0.1, height, 0.12).translate(-width / 2, floorY + height / 2, frontZ),
-      new THREE.BoxGeometry(0.1, height, 0.12).translate(width / 2, floorY + height / 2, frontZ),
+      new THREE.BoxGeometry(width + 0.12, 0.12, 0.12).translate(0, topY + 0.02, frontZ),
+      new THREE.BoxGeometry(0.12, height, 0.12).translate(-width / 2, floorY + height / 2, frontZ),
+      new THREE.BoxGeometry(0.12, height, 0.12).translate(width / 2, floorY + height / 2, frontZ),
     ];
     const frame = new THREE.Mesh(
       mergeGeometries(frameParts)!,
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0x4b91ff).multiplyScalar(2.4),
+        color: new THREE.Color(0x4b91ff).multiplyScalar(1.7),
         toneMapped: false,
       }),
     );
@@ -1221,16 +1239,16 @@ export class Arena {
       new THREE.PlaneGeometry(3.15, 2.3),
       new THREE.MeshBasicMaterial({
         map: hazeSpriteTexture(),
-        color: 0xa9caff,
+        color: 0xffc88f,
         transparent: true,
-        opacity: 0.36,
+        opacity: 0.14,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         toneMapped: false,
       }),
     );
-    haze.position.set(0, floorY + 1.45, backZ + 0.16);
+    haze.position.set(0, floorY + 1.55, backZ + 0.2);
     this.tunnelHazeMaterial = haze.material as THREE.MeshBasicMaterial;
     tunnel.add(haze);
 
@@ -1243,16 +1261,23 @@ export class Arena {
         toneMapped: false,
       }),
     );
-    sign.position.set(0, topY + 0.27, frontZ);
+    sign.position.set(0, topY + 0.3, frontZ + 0.07);
     tunnel.add(sign);
 
     const runway = new THREE.Mesh(
-      new THREE.PlaneGeometry(6.4, 7.0),
-      new THREE.MeshBasicMaterial({ color: 0x111624 }),
+      new THREE.PlaneGeometry(2.8, 3.15),
+      new THREE.MeshStandardMaterial({
+        color: 0x373337,
+        roughness: 0.94,
+        emissive: 0x120b09,
+        emissiveIntensity: 0.4,
+      }),
     );
     runway.rotation.x = -Math.PI / 2;
-    runway.position.set(0, floorY + 0.018, centerZ + 0.5);
+    runway.position.set(0, floorY + 0.14, frontZ + 1.575);
     tunnel.add(runway);
+    tunnel.position.set(-8.7, 0, 0);
+    tunnel.rotation.y = Math.PI / 2;
     this.group.add(tunnel);
     this.tieredArenaGroups.push(tunnel);
   }
@@ -1421,7 +1446,7 @@ export class Arena {
     this.updateReferee(dt);
     this.updateVideoBoard(dt);
     if (this.tunnelHazeMaterial) {
-      this.tunnelHazeMaterial.opacity = 0.36 + Math.sin(this.boardElapsed * 0.9) * 0.04;
+      this.tunnelHazeMaterial.opacity = 0.14 + Math.sin(this.boardElapsed * 0.9) * 0.02;
     }
     const { bounce } = this;
     bounce.update(dt, this.excitement.value);
