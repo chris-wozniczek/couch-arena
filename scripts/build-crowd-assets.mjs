@@ -142,14 +142,20 @@ function computeLimbRig(x, ny, H, female) {
   return [0, 0, 0];
 }
 
-function weldVertices(verts, tris) {
+function weldVertices(verts, tris, H) {
+  // Preserve UV seams on the head/face (yf > 0.80) so simplification without 'Permissive' never
+  // collapses across facial UV islands; weld body vertices by 3D position so torso/limbs reach
+  // compact LOD budgets cleanly.
   const map = new Map();
   const outVerts = [];
   const remap = new Int32Array(verts.length);
   for (let i = 0; i < verts.length; i++) {
     const v = verts[i];
-    // Preserve UV seams so photogrammetry facial & clothing UVs never stretch across islands.
-    const key = `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${Math.round(v.u * 2048)},${Math.round(v.v * 2048)}`;
+    const yf = (v.y - FLOOR_Y) / H;
+    const key =
+      yf > 0.8
+        ? `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${Math.round(v.u * 2048)},${Math.round(v.v * 2048)}`
+        : `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)}`;
     let idx = map.get(key);
     if (idx === undefined) {
       idx = outVerts.length;
@@ -185,8 +191,8 @@ function simplifyMesh(verts, tris, targetTris, H, headBoost, lodIdx) {
     attrArr[i * 2 + 1] = v.v;
   }
   const idxArr = new Uint32Array(tris);
-  const uvW = lodIdx === 0 ? 0.08 : 0.02;
-  const maxErr = lodIdx === 0 ? 0.3 : 0.55;
+  const uvW = lodIdx === 0 ? 0.35 : 0.15;
+  const maxErr = lodIdx === 0 ? 0.35 : 0.6;
   const [simplified] = MeshoptSimplifier.simplifyWithAttributes(
     idxArr,
     posArr,
@@ -197,7 +203,6 @@ function simplifyMesh(verts, tris, targetTris, H, headBoost, lodIdx) {
     null,
     targetTris * 3,
     maxErr,
-    ['Permissive'],
   );
 
   // First compact used vertices and compute smooth normals.
@@ -450,7 +455,7 @@ for (let archIdx = 0; archIdx < ARCHETYPES.length; archIdx++) {
   for (let i = 0; i < idxAttr.getCount(); i++) {
     tris.push(idxAttr.getScalar(i));
   }
-  const welded = weldVertices(verts, tris);
+  const welded = weldVertices(verts, tris, H);
   const actualCounts = [];
 
   for (let l = 0; l < LOD_TARGETS.length; l++) {
