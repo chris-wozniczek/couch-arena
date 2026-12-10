@@ -7,6 +7,7 @@ import type { BodyFeatures } from '../core/body';
 import type { Hand } from '../core/types';
 import { trackedRoll } from './animators';
 import { GLOVE_INSET, makeFirstPersonGloveLogo, makeGlove, orientGlove } from './gloves';
+import { noiseNormalMap } from './textures';
 
 const SHOULDER_OFFSET = new THREE.Vector3(0, -0.3, -0.12);
 const UP = new THREE.Vector3(0, 1, 0);
@@ -31,11 +32,16 @@ export class FirstPersonGloves {
   constructor(camera: THREE.Camera, color = 0x1b3fa6) {
     this.gloves = { left: makeGlove(color, true), right: makeGlove(color, false) };
     this.logos = { left: makeFirstPersonGloveLogo(color), right: makeFirstPersonGloveLogo(color) };
+    const skinPores = typeof document !== 'undefined' ? noiseNormalMap(128, 36, 1.8, 19) : null;
+    if (skinPores) skinPores.repeat.set(4, 8);
     const armMat = new THREE.MeshPhysicalMaterial({
-      color: 0x7a5540,
-      roughness: 0.7,
-      sheen: 0.25,
-      sheenColor: new THREE.Color(0xc89878),
+      color: 0x8b624b,
+      roughness: 0.54,
+      normalMap: skinPores,
+      normalScale: new THREE.Vector2(0.32, 0.32),
+      sheen: 0.14,
+      sheenRoughness: 0.68,
+      sheenColor: new THREE.Color(0xd2a284),
     });
     const armGeo = new THREE.CapsuleGeometry(0.038, 1, 6, 20);
     this.arms = { left: new THREE.Mesh(armGeo, armMat), right: new THREE.Mesh(armGeo, armMat) };
