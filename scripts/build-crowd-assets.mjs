@@ -143,8 +143,9 @@ function computeLimbRig(x, ny, H, female) {
 }
 
 function weldVertices(verts, tris, H) {
-  // Preserve UV seams on the head/face (yf > 0.78) and never weld across limbId boundaries so
-  // hanging arms stay separated from the torso/hips during simplification.
+  // Preserve UV seams on the head/face (yf > 0.78) and keep hanging arm vertices separate from
+  // torso/hip vertices strictly below the armpit (yf < 0.70) so shoulder connections stay welded
+  // while Meshopt never collapses edges across the torso-to-hanging-arm gap.
   const map = new Map();
   const outVerts = [];
   const remap = new Int32Array(verts.length);
@@ -153,8 +154,10 @@ function weldVertices(verts, tris, H) {
     const yf = (v.y - FLOOR_Y) / H;
     const key =
       yf > 0.78
-        ? `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${Math.round(v.u * 2048)},${Math.round(v.v * 2048)},${v.limbId}`
-        : `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${v.limbId}`;
+        ? `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${Math.round(v.u * 2048)},${Math.round(v.v * 2048)}`
+        : yf < 0.7
+          ? `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${v.limbId}`
+          : `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)}`;
     let idx = map.get(key);
     if (idx === undefined) {
       idx = outVerts.length;
@@ -169,8 +172,8 @@ function weldVertices(verts, tris, H) {
     const b = remap[tris[i + 1]];
     const c = remap[tris[i + 2]];
     if (a === b || b === c || a === c) continue;
-    // Cut fused photogrammetry bridge triangles between hanging arms and torso/hips below the
-    // armpit BEFORE simplification so Meshopt never collapses edges across the torso-arm gap.
+    // Cut fused photogrammetry bridge triangles between hanging arms and torso/hips strictly below
+    // the armpit (avgYf < 0.68) so male and female shoulder joints remain attached.
     const va = outVerts[a],
       vb = outVerts[b],
       vc = outVerts[c];
@@ -178,7 +181,7 @@ function weldVertices(verts, tris, H) {
     const hasArm = limbs.some((l) => l === 1 || l === 2);
     const hasNonArm = limbs.some((l) => l === 0 || l === 3 || l === 4);
     const avgYf = ((va.y + vb.y + vc.y) / 3 - FLOOR_Y) / H;
-    if (hasArm && hasNonArm && avgYf < 0.75) continue;
+    if (hasArm && hasNonArm && avgYf < 0.68) continue;
     outTris.push(a, b, c);
   }
   return { verts: outVerts, tris: outTris };
@@ -224,12 +227,12 @@ function deformPoseVertex(v, pivots, arm, elbow, spread) {
 }
 
 function triangleStretches(va, vb, vc, pivots) {
-  const restMax = Math.max(
+  const restEdges = [
     Math.hypot(vb.x - va.x, vb.y - va.y, vb.z - va.z),
     Math.hypot(vc.x - vb.x, vc.y - vb.y, vc.z - vb.z),
     Math.hypot(va.x - vc.x, va.y - vc.y, va.z - vc.z),
-  );
-  // Check both max cheering (arms raised overhead) and clapping/idle elbow bend.
+  ];
+  // Track each edge individually across both max cheering and clapping/idle elbow bend.
   for (const [arm, elbow, spread] of [
     [1.95, 0.45, 0.28],
     [0.68, 1.38, -0.14],
@@ -237,12 +240,14 @@ function triangleStretches(va, vb, vc, pivots) {
     const pa = deformPoseVertex(va, pivots, arm, elbow, spread);
     const pb = deformPoseVertex(vb, pivots, arm, elbow, spread);
     const pc = deformPoseVertex(vc, pivots, arm, elbow, spread);
-    const poseMax = Math.max(
+    const poseEdges = [
       Math.hypot(pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]),
       Math.hypot(pc[0] - pb[0], pc[1] - pb[1], pc[2] - pb[2]),
       Math.hypot(pa[0] - pc[0], pa[1] - pc[1], pa[2] - pc[2]),
-    );
-    if (poseMax > restMax * 1.85 && poseMax - restMax > 0.055) return true;
+    ];
+    for (let e = 0; e < 3; e++) {
+      if (poseEdges[e] > restEdges[e] * 1.85 && poseEdges[e] - restEdges[e] > 0.055) return true;
+    }
   }
   return false;
 }
@@ -301,7 +306,7 @@ function simplifyMesh(verts, tris, targetTris, H, headBoost, lodIdx, pivots) {
     const wSpan = Math.max(va.limbW, vb.limbW, vc.limbW) - Math.min(va.limbW, vb.limbW, vc.limbW);
     if (
       hasArm &&
-      ((hasNonArm && avgYf < 0.76) || (wSpan > 0.5 && avgYf < 0.78) || triangleStretches(va, vb, vc, pivots))
+      ((hasNonArm && avgYf < 0.68) || (wSpan > 0.55 && avgYf < 0.72) || triangleStretches(va, vb, vc, pivots))
     ) {
       continue;
     }

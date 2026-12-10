@@ -151,11 +151,11 @@ describe('arena crowd', () => {
           const v0 = [pos.getX(i0), pos.getY(i0), pos.getZ(i0)] as const;
           const v1 = [pos.getX(i1), pos.getY(i1), pos.getZ(i1)] as const;
           const v2 = [pos.getX(i2), pos.getY(i2), pos.getZ(i2)] as const;
-          const restMax = Math.max(
+          const restEdges = [
             Math.hypot(v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]),
             Math.hypot(v2[0] - v1[0], v2[1] - v1[1], v2[2] - v1[2]),
             Math.hypot(v0[0] - v2[0], v0[1] - v2[1], v0[2] - v2[2]),
-          );
+          ] as const;
           for (const [arm, elbow, spread] of [
             [1.95, 0.45, 0.28],
             [0.68, 1.38, -0.14],
@@ -163,12 +163,12 @@ describe('arena crowd', () => {
             const p0 = deform(...v0, rig.getY(i0), rig.getZ(i0), rig.getW(i0), arm, elbow, spread);
             const p1 = deform(...v1, rig.getY(i1), rig.getZ(i1), rig.getW(i1), arm, elbow, spread);
             const p2 = deform(...v2, rig.getY(i2), rig.getZ(i2), rig.getW(i2), arm, elbow, spread);
-            const poseMax = Math.max(
+            const poseEdges = [
               Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]),
               Math.hypot(p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]),
               Math.hypot(p0[0] - p2[0], p0[1] - p2[1], p0[2] - p2[2]),
-            );
-            if (poseMax > restMax * 1.9 && poseMax - restMax > 0.06) {
+            ] as const;
+            if (poseEdges.some((pe, e) => pe > restEdges[e]! * 1.9 && pe - restEdges[e]! > 0.06)) {
               shards++;
               break;
             }
