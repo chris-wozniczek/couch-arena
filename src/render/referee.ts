@@ -71,7 +71,7 @@ function upgradeMaterial(src: THREE.Material): THREE.Material {
   m.sheen = 0.16;
   m.sheenRoughness = 0.78;
   m.sheenColor = new THREE.Color(0xb8c0cc);
-  m.normalScale.set(1.15, 1.15);
+  m.normalScale.copy(src.normalScale).multiplyScalar(1.15);
   // Subtle warm subsurface scattering weighted onto warm skin pixels (r > b) so ears/cheeks/hands
   // match the MetaHuman boxers' warm rim glow under the overhead ring spotlights.
   const base = texture(src.map, uv()).rgb;
