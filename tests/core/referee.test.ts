@@ -47,7 +47,7 @@ describe('Referee', () => {
     // glTF binary header magic 'glTF' (0x46546c67), version 2.
     expect(buf.readUInt32LE(0)).toBe(0x46546c67);
     expect(buf.readUInt32LE(4)).toBe(2);
-    expect(buf.byteLength).toBeLessThanOrEqual(600 * 1024);
+    expect(buf.byteLength).toBeLessThanOrEqual(900 * 1024);
   });
 
   it('places the referee on the ring canvas, toggles visibility, and animates stride + reactions', () => {

@@ -18,6 +18,11 @@ await MeshoptSimplifier.ready;
 
 const SRC = process.argv[2] ?? '/tmp/mint';
 const OUT = path.resolve('public/models/crowd.bin');
+const ATLAS_DIFFUSE_OUT = path.resolve('public/models/crowd-atlas.webp');
+const ATLAS_NORMAL_OUT = path.resolve('public/models/crowd-normal.webp');
+const ATLAS_COLS = 4;
+const ATLAS_ROWS = 2;
+const TILE_SIZE = 512;
 
 // Part IDs shared with src/render/crowd.ts.
 const PART = {
@@ -137,13 +142,20 @@ function computeLimbRig(x, ny, H, female) {
   return [0, 0, 0];
 }
 
-function weldVertices(verts, tris) {
+function weldVertices(verts, tris, H) {
+  // Preserve UV seams on the head/face (yf > 0.80) so simplification without 'Permissive' never
+  // collapses across facial UV islands; weld body vertices by 3D position so torso/limbs reach
+  // compact LOD budgets cleanly.
   const map = new Map();
   const outVerts = [];
   const remap = new Int32Array(verts.length);
   for (let i = 0; i < verts.length; i++) {
     const v = verts[i];
-    const key = `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)}`;
+    const yf = (v.y - FLOOR_Y) / H;
+    const key =
+      yf > 0.78
+        ? `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${Math.round(v.u * 2048)},${Math.round(v.v * 2048)}`
+        : `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)}`;
     let idx = map.get(key);
     if (idx === undefined) {
       idx = outVerts.length;
@@ -162,15 +174,36 @@ function weldVertices(verts, tris) {
   return { verts: outVerts, tris: outTris };
 }
 
-function simplifyMesh(verts, tris, targetTris, H) {
+function simplifyMesh(verts, tris, targetTris, H, headBoost, lodIdx) {
+  // Prioritize facial/head geometry during simplification by inflating head coordinates around the
+  // head center in the temporary position array passed to Meshopt; real positions stay untouched.
+  const headCenterY = FLOOR_Y + H * 0.91;
   const posArr = new Float32Array(verts.length * 3);
+  const attrArr = new Float32Array(verts.length * 2);
   for (let i = 0; i < verts.length; i++) {
-    posArr[i * 3] = verts[i].x;
-    posArr[i * 3 + 1] = verts[i].y;
-    posArr[i * 3 + 2] = verts[i].z;
+    const v = verts[i];
+    const yf = (v.y - FLOOR_Y) / H;
+    const boost = 1 + smoothstep(0.82, 0.87, yf) * (headBoost - 1);
+    posArr[i * 3] = v.x * boost;
+    posArr[i * 3 + 1] = headCenterY + (v.y - headCenterY) * boost;
+    posArr[i * 3 + 2] = v.z * boost;
+    attrArr[i * 2] = v.u;
+    attrArr[i * 2 + 1] = v.v;
   }
   const idxArr = new Uint32Array(tris);
-  const [simplified] = MeshoptSimplifier.simplify(idxArr, posArr, 3, targetTris * 3, 0.15);
+  const uvW = lodIdx === 0 ? 0.35 : 0.15;
+  const maxErr = lodIdx === 0 ? 0.35 : 0.6;
+  const [simplified] = MeshoptSimplifier.simplifyWithAttributes(
+    idxArr,
+    posArr,
+    3,
+    attrArr,
+    2,
+    [uvW, uvW],
+    null,
+    targetTris * 3,
+    maxErr,
+  );
 
   // First compact used vertices and compute smooth normals.
   const remap = new Int32Array(verts.length).fill(-1);
@@ -288,10 +321,16 @@ const pad4 = () => {
   if (rem) chunks.push(Buffer.alloc(4 - rem));
 };
 
-// Header: 'CRWD', version 1, archetypeCount, lodCount.
-pushU32(0x43525744, 1, ARCHETYPES.length, LOD_TARGETS.length);
+// Header: 'CRWD', version 2 (includes per-vertex UVs into the 4x2 photogrammetry atlas), archetypeCount, lodCount.
+pushU32(0x43525744, 2, ARCHETYPES.length, LOD_TARGETS.length);
 
-for (const arch of ARCHETYPES) {
+const diffuseComposites = [];
+const normalComposites = [];
+
+for (let archIdx = 0; archIdx < ARCHETYPES.length; archIdx++) {
+  const arch = ARCHETYPES[archIdx];
+  const col = archIdx % ATLAS_COLS;
+  const row = Math.floor(archIdx / ATLAS_COLS);
   const doc = await io.read(path.join(SRC, arch.file));
   const prim = doc.getRoot().listMeshes()[0].listPrimitives()[0];
   const posAttr = prim.getAttribute('POSITION');
@@ -299,8 +338,27 @@ for (const arch of ARCHETYPES) {
   const uvAttr = prim.getAttribute('TEXCOORD_0');
   const idxAttr = prim.getIndices();
 
+  // Extract sharpened 512x512 diffuse & normal tiles for the 4x2 photogrammetry atlas.
+  const mat = prim.getMaterial();
+  const baseTex = mat?.getBaseColorTexture();
+  const normTex = mat?.getNormalTexture();
+  if (baseTex?.getImage()) {
+    const tileDiff = await sharp(Buffer.from(baseTex.getImage()))
+      .resize(TILE_SIZE, TILE_SIZE, { kernel: 'lanczos3' })
+      .sharpen({ sigma: 0.75, m1: 0.9, m2: 1.4 })
+      .png()
+      .toBuffer();
+    diffuseComposites.push({ input: tileDiff, left: col * TILE_SIZE, top: row * TILE_SIZE });
+  }
+  if (normTex?.getImage()) {
+    const tileNorm = await sharp(Buffer.from(normTex.getImage()))
+      .resize(TILE_SIZE, TILE_SIZE, { kernel: 'lanczos3' })
+      .png()
+      .toBuffer();
+    normalComposites.push({ input: tileNorm, left: col * TILE_SIZE, top: row * TILE_SIZE });
+  }
+
   // Decode baseColor texture to 256x256 for fast semantic part classification.
-  const baseTex = prim.getMaterial()?.getBaseColorTexture();
   const S = 256;
   let texRaw = null;
   if (baseTex?.getImage()) {
@@ -345,6 +403,7 @@ for (const arch of ARCHETYPES) {
   const verts = [];
   const uv = [0, 0];
   const nrm = [0, 0, 0];
+  const gutter = 2 / TILE_SIZE;
   for (let i = 0; i < posAttr.getCount(); i++) {
     posAttr.getElement(i, tmp);
     norAttr.getElement(i, nrm);
@@ -355,14 +414,23 @@ for (const arch of ARCHETYPES) {
     let r = 0.5,
       g = 0.5,
       b = 0.5;
-    if (texRaw && uvAttr) {
+    let au = (col + 0.5) / ATLAS_COLS;
+    let av = (row + 0.5) / ATLAS_ROWS;
+    if (uvAttr) {
       uvAttr.getElement(i, uv);
-      const px = clamp(Math.floor((((uv[0] % 1) + 1) % 1) * S), 0, S - 1);
-      const py = clamp(Math.floor((((uv[1] % 1) + 1) % 1) * S), 0, S - 1);
-      const off = (py * S + px) * 4;
-      r = texRaw[off] / 255;
-      g = texRaw[off + 1] / 255;
-      b = texRaw[off + 2] / 255;
+      const lu = ((uv[0] % 1) + 1) % 1;
+      const lv = ((uv[1] % 1) + 1) % 1;
+      au = (col + clamp(lu, gutter, 1 - gutter)) / ATLAS_COLS;
+      // glTF UV v=0 is top of image; Three.js Texture flipY=false matches glTF image-top-down directly.
+      av = (row + clamp(lv, gutter, 1 - gutter)) / ATLAS_ROWS;
+      if (texRaw) {
+        const px = clamp(Math.floor(lu * S), 0, S - 1);
+        const py = clamp(Math.floor(lv * S), 0, S - 1);
+        const off = (py * S + px) * 4;
+        r = texRaw[off] / 255;
+        g = texRaw[off + 1] / 255;
+        b = texRaw[off + 2] / 255;
+      }
     }
 
     const part = classifyPart(nx, ny, nz, r, g, b, arch);
@@ -374,6 +442,8 @@ for (const arch of ARCHETYPES) {
       onx: nrm[0],
       ony: nrm[1],
       onz: nrm[2],
+      u: au,
+      v: av,
       part,
       limbId,
       limbW,
@@ -385,11 +455,13 @@ for (const arch of ARCHETYPES) {
   for (let i = 0; i < idxAttr.getCount(); i++) {
     tris.push(idxAttr.getScalar(i));
   }
-  const welded = weldVertices(verts, tris);
+  const welded = weldVertices(verts, tris, H);
   const actualCounts = [];
 
-  for (const targetTris of LOD_TARGETS) {
-    const lod = simplifyMesh(welded.verts, welded.tris, targetTris, H);
+  for (let l = 0; l < LOD_TARGETS.length; l++) {
+    const targetTris = LOD_TARGETS[l];
+    const headBoost = l === 0 ? 2.4 : 1.7;
+    const lod = simplifyMesh(welded.verts, welded.tris, targetTris, H, headBoost, l);
     actualCounts.push(lod.idx.length / 3);
     const vCount = lod.verts.length;
     const iCount = lod.idx.length;
@@ -398,6 +470,7 @@ for (const arch of ARCHETYPES) {
     const posBuf = Buffer.alloc(vCount * 6);
     const norBuf = Buffer.alloc(vCount * 3);
     const rigBuf = Buffer.alloc(vCount * 4);
+    const uvBuf = Buffer.alloc(vCount * 4);
     for (let i = 0; i < vCount; i++) {
       const v = lod.verts[i];
       posBuf.writeInt16LE(clamp(Math.round(v.x * POS_SCALE), -32768, 32767), i * 6);
@@ -410,10 +483,12 @@ for (const arch of ARCHETYPES) {
       rigBuf[i * 4 + 1] = v.limbId;
       rigBuf[i * 4 + 2] = clamp(Math.round(v.limbW * 255), 0, 255);
       rigBuf[i * 4 + 3] = clamp(Math.round(v.lowerW * 255), 0, 255);
+      uvBuf.writeUInt16LE(clamp(Math.round(v.u * 65535), 0, 65535), i * 4);
+      uvBuf.writeUInt16LE(clamp(Math.round(v.v * 65535), 0, 65535), i * 4 + 2);
     }
     const idxBuf = Buffer.alloc(iCount * 2);
     for (let i = 0; i < iCount; i++) idxBuf.writeUInt16LE(lod.idx[i], i * 2);
-    chunks.push(posBuf, norBuf, rigBuf, idxBuf);
+    chunks.push(posBuf, norBuf, rigBuf, uvBuf, idxBuf);
     pad4();
   }
   console.log(`${arch.file.padEnd(32)} -> LODs ${actualCounts.join('/')} tris`);
@@ -422,3 +497,21 @@ for (const arch of ARCHETYPES) {
 const out = Buffer.concat(chunks);
 fs.writeFileSync(OUT, out);
 console.log(`Wrote ${OUT} (${out.length} bytes)`);
+
+const atlasW = ATLAS_COLS * TILE_SIZE;
+const atlasH = ATLAS_ROWS * TILE_SIZE;
+await sharp({
+  create: { width: atlasW, height: atlasH, channels: 4, background: { r: 40, g: 36, b: 34, alpha: 1 } },
+})
+  .composite(diffuseComposites)
+  .webp({ quality: 84 })
+  .toFile(ATLAS_DIFFUSE_OUT);
+await sharp({
+  create: { width: atlasW, height: atlasH, channels: 4, background: { r: 128, g: 128, b: 255, alpha: 1 } },
+})
+  .composite(normalComposites)
+  .webp({ quality: 82 })
+  .toFile(ATLAS_NORMAL_OUT);
+console.log(
+  `Wrote ${ATLAS_DIFFUSE_OUT} (${fs.statSync(ATLAS_DIFFUSE_OUT).size} bytes) and ${ATLAS_NORMAL_OUT} (${fs.statSync(ATLAS_NORMAL_OUT).size} bytes)`,
+);

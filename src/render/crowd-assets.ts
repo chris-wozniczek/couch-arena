@@ -24,8 +24,12 @@ export interface CrowdArchetype {
     eyeCenter?: [number, number];
     eyeHalfSize?: [number, number];
   };
-  /** `[near, mid]` LOD geometries with `position`, `normal`, and `rig` (`part, limbId, limbW, lowerW`). */
+  /** `[near, mid]` LOD geometries with `position`, `normal`, `rig`, and optional `uv`. */
   lods: [THREE.BufferGeometry, THREE.BufferGeometry];
+  /** Shared 4x2 photogrammetry diffuse texture atlas (sRGB, `flipY = false`). */
+  diffuseMap?: THREE.Texture;
+  /** Shared 4x2 photogrammetry normal texture atlas (linear, `flipY = false`). */
+  normalMap?: THREE.Texture;
 }
 
 const ARCHETYPE_GENDERS = ['male', 'male', 'male', 'male', 'male', 'male', 'female', 'female'] as const;
@@ -36,7 +40,8 @@ export function parseCrowdBinary(buffer: ArrayBuffer): CrowdArchetype[] {
   const u8 = new Uint8Array(buffer);
   if (dv.getUint32(0, true) !== MAGIC) throw new Error('Invalid crowd.bin magic');
   const version = dv.getUint32(4, true);
-  if (version !== 1) throw new Error(`Unsupported crowd.bin version ${version}`);
+  if (version !== 1 && version !== 2) throw new Error(`Unsupported crowd.bin version ${version}`);
+  const hasUv = version >= 2;
   const archCount = dv.getUint32(8, true);
   const lodCount = dv.getUint32(12, true);
   let off = 16;
@@ -82,6 +87,15 @@ export function parseCrowdBinary(buffer: ArrayBuffer): CrowdArchetype[] {
       }
       off += vertCount * 4;
 
+      let uvArr: Float32Array | null = null;
+      if (hasUv) {
+        uvArr = new Float32Array(vertCount * 2);
+        for (let i = 0; i < vertCount * 2; i++) {
+          uvArr[i] = dv.getUint16(off + i * 2, true) / 65535;
+        }
+        off += vertCount * 4;
+      }
+
       const idx = new Uint16Array(idxCount);
       for (let i = 0; i < idxCount; i++) {
         idx[i] = dv.getUint16(off + i * 2, true);
@@ -93,6 +107,7 @@ export function parseCrowdBinary(buffer: ArrayBuffer): CrowdArchetype[] {
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       g.setAttribute('rig', new THREE.BufferAttribute(rig, 4));
+      if (uvArr) g.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
       g.setIndex(new THREE.BufferAttribute(idx, 1));
       lods.push(g);
     }
@@ -142,14 +157,36 @@ export function parseCrowdBinary(buffer: ArrayBuffer): CrowdArchetype[] {
   return out;
 }
 
-const CROWD_ASSET_VERSION = 2;
+const CROWD_ASSET_VERSION = 3;
 
-/** Loads the compact rigged CC0 crowd archetypes (returns `null` if unavailable, e.g. in unit tests). */
+async function loadAtlasTexture(url: string, srgb: boolean): Promise<THREE.Texture | undefined> {
+  try {
+    const tex = await new THREE.TextureLoader().loadAsync(url);
+    tex.flipY = false;
+    tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return tex;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Loads the compact rigged CC0 crowd archetypes + photogrammetry texture atlases (returns `null` if unavailable). */
 export async function loadCrowdAssets(base: string): Promise<CrowdArchetype[] | null> {
   try {
-    const res = await fetch(`${base}models/crowd.bin?v=${CROWD_ASSET_VERSION}`);
+    const [res, diffuseMap, normalMap] = await Promise.all([
+      fetch(`${base}models/crowd.bin?v=${CROWD_ASSET_VERSION}`),
+      loadAtlasTexture(`${base}models/crowd-atlas.webp?v=${CROWD_ASSET_VERSION}`, true),
+      loadAtlasTexture(`${base}models/crowd-normal.webp?v=${CROWD_ASSET_VERSION}`, false),
+    ]);
     if (!res.ok) return null;
-    return parseCrowdBinary(await res.arrayBuffer());
+    const archetypes = parseCrowdBinary(await res.arrayBuffer());
+    for (const a of archetypes) {
+      a.diffuseMap = diffuseMap;
+      a.normalMap = normalMap;
+    }
+    return archetypes;
   } catch {
     return null;
   }
