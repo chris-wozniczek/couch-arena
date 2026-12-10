@@ -22,7 +22,14 @@ const jointMap = [
 ] as const;
 
 type Link = { source: THREE.Bone; target: THREE.Bone; correction: THREE.Quaternion };
-type FaceControl = { weights: number[]; index: number; effort: number; pain: number; blink: boolean };
+type FaceControl = {
+  weights: number[];
+  index: number;
+  base: number;
+  effort: number;
+  pain: number;
+  blink: boolean;
+};
 const endPosition = new THREE.Vector3();
 const startPosition = new THREE.Vector3();
 function direction(map: Record<string, THREE.Bone>, from: string, to: string) {
@@ -56,14 +63,14 @@ export class MetaHumanRig {
       if (morphTargetDictionary && morphTargetInfluences) {
         for (const [name, index] of Object.entries(morphTargetDictionary)) {
           const weights = morphTargetInfluences;
-          const [effort, pain] = name.endsWith('__jaw_open')
-            ? [0.2, 0.86]
+          const [base, effort, pain] = name.endsWith('__jaw_open')
+            ? [0, 0.16, 0.88]
             : name.includes('eye_squint')
-              ? [0.36, 0.83]
+              ? [0.24, 0.34, 0.78]
               : name.includes('brow_down')
-                ? [0.52, 0.64]
-                : [0.03, 0.43];
-          this.face.push({ weights, index, effort, pain, blink: name.includes('__eye_blink_') });
+                ? [0.34, 0.46, 0.62]
+                : [0.04, 0.18, 0.55];
+          this.face.push({ weights, index, base, effort, pain, blink: name.includes('__eye_blink_') });
         }
       }
     });
@@ -130,16 +137,17 @@ export class MetaHumanRig {
   expression(effort: number, pain: number, time: number): void {
     const cycle = time + Math.sin(time * 0.87) * 0.45;
     const blink = Math.max(0, 1 - Math.abs((cycle % 4.1) - 3.8) / 0.09);
-    for (const { weights, index, effort: e, pain: p, blink: lid } of this.face) {
-      weights[index] = Math.min(1, lid ? Math.max(blink, pain * 0.65) : effort * e + pain * p);
+    for (const { weights, index, base, effort: e, pain: p, blink: lid } of this.face) {
+      weights[index] = Math.min(1, lid ? Math.max(blink, pain * 0.68) : base + effort * e + pain * p);
     }
     for (const { bone, rest } of this.eyes) {
       bone.quaternion.copy(rest);
-      const glance = time * 1.7;
+      const glance = time * 1.4;
       const beat = Math.floor(glance);
       const blend = THREE.MathUtils.smoothstep(glance - beat, 0, 0.15);
-      bone.rotateY(THREE.MathUtils.lerp(Math.sin((beat - 1) * 2.4), Math.sin(beat * 2.4), blend) * 0.036);
-      bone.rotateX(Math.sin(time * 1.8) * 0.014);
+      bone.rotateY(THREE.MathUtils.lerp(Math.sin((beat - 1) * 2.4), Math.sin(beat * 2.4), blend) * 0.028);
+      // Slight upward gaze through the brow when chin is tucked in boxing stance.
+      bone.rotateX(-0.045 + Math.sin(time * 1.6) * 0.01);
     }
   }
 }
