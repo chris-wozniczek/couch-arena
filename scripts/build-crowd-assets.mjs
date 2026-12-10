@@ -183,14 +183,15 @@ function simplifyMesh(verts, tris, targetTris, H) {
     const va = verts[ia],
       vb = verts[ib],
       vc = verts[ic];
-    // Drop fused photogrammetry bridge triangles between arm and torso/hip below the armpit
-    // so raising arms never stretches a "bat-wing" web from the waist/hip.
+    // Drop fused photogrammetry bridge triangles between arm and torso/hip strictly below the
+    // armpit (avgYf < 0.67) so shoulder connections stay intact at every LOD while raising arms
+    // never stretches a "bat-wing" web from the waist/hip.
     const limbs = [va.limbId, vb.limbId, vc.limbId];
     const hasArm = limbs.some((l) => l === 1 || l === 2);
     const hasNonArm = limbs.some((l) => l === 0 || l === 3 || l === 4);
     const avgYf = ((va.y + vb.y + vc.y) / 3 - FLOOR_Y) / H;
     const wSpan = Math.max(va.limbW, vb.limbW, vc.limbW) - Math.min(va.limbW, vb.limbW, vc.limbW);
-    if (hasArm && ((hasNonArm && avgYf < 0.75) || (wSpan > 0.65 && avgYf < 0.76))) continue;
+    if (hasArm && ((hasNonArm && avgYf < 0.67) || (wSpan > 0.72 && avgYf < 0.68))) continue;
 
     for (const old of [ia, ib, ic]) {
       let nv = remap[old];
