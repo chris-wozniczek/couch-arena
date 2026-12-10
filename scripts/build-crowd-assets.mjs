@@ -482,14 +482,14 @@ function buildArticulatedBody(arch, pivots, lodIdx, neckCtr, tileU, tileV) {
           rzFront: 0.118 * b,
           rzBack: 0.108 * b,
         },
-        { y: yOf(0.836), cx: neckX * 0.75, cz: neckZ * 0.75, rx: (fem ? 0.078 : 0.088) * b, rz: 0.072 * b },
+        { y: yOf(0.835), cx: neckX * 0.75, cz: neckZ * 0.75, rx: (fem ? 0.088 : 0.102) * b, rz: 0.078 * b },
         {
-          y: yOf(0.862),
+          y: yOf(0.878),
           cx: neckX,
           cz: neckZ,
-          rx: (fem ? 0.056 : 0.064) * b,
-          rz: (fem ? 0.056 : 0.064) * b,
-          capLift: 0.015,
+          rx: (fem ? 0.062 : 0.07) * b,
+          rz: (fem ? 0.064 : 0.072) * b,
+          capLift: 0.025,
         },
       ]
     : [
@@ -497,12 +497,12 @@ function buildArticulatedBody(arch, pivots, lodIdx, neckCtr, tileU, tileV) {
         { y: yOf(0.63), cx: 0, cz: 0.008, rx: (fem ? 0.148 : 0.172) * b, rz: 0.112 * b },
         { y: yOf(0.795), cx: 0, cz: 0.004, rx: (fem ? 0.185 : 0.218) * b, rz: 0.112 * b },
         {
-          y: yOf(0.86),
+          y: yOf(0.878),
           cx: neckX,
           cz: neckZ,
-          rx: (fem ? 0.058 : 0.066) * b,
-          rz: (fem ? 0.058 : 0.066) * b,
-          capLift: 0.015,
+          rx: (fem ? 0.062 : 0.07) * b,
+          rz: (fem ? 0.064 : 0.072) * b,
+          capLift: 0.025,
         },
       ];
   appendLoft(verts, idx, torsoRings, fine ? 12 : 8, {
@@ -956,9 +956,8 @@ for (let archIdx = 0; archIdx < ARCHETYPES.length; archIdx++) {
     const avgYf = ((va.y + vb.y + vc.y) / 3 - FLOOR_Y) / H;
     const avgX = Math.abs((va.x + vb.x + vc.x) / 3);
     const avgZ = (va.z + vb.z + vc.z) / 3;
-    const isHead = avgYf >= 0.842 && avgX < 0.118;
-    const isLongHair =
-      arch.female && avgYf >= 0.785 && avgX < 0.125 && avgZ < -0.025 && va.part === PART.HAIR;
+    const isHead = avgYf >= 0.858 && avgX < 0.112;
+    const isLongHair = arch.female && avgYf >= 0.79 && avgX < 0.118 && avgZ < -0.025 && va.part === PART.HAIR;
     if (!isHead && !isLongHair) continue;
     for (const old of [a, bIdx, c]) {
       let nv = headRemap[old];
