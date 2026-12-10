@@ -581,31 +581,35 @@ export class Crowd {
   private pose(seed: F, react: F, clock: F, excitement: F): Pose {
     const h = rand(seed, 1);
     const t = clock.add(rand(seed, 2).mul(50));
-    // Idle: forearms on the thighs, occasional clapping as excitement builds.
-    const clapper = step(rand(seed, 4), excitement.mul(0.3));
-    const clap = sin(t.mul(17)).mul(0.5).add(0.5);
-    const idleArm = mix(float(0.18), float(0.82), clapper);
-    const idleElbow = mix(float(1.35), float(0.72), clapper);
-    const idleSpread = mix(float(0.03), float(-0.16).add(clap.mul(0.12)), clapper);
-    // Reactions: 60% both arms up, 40% a one-armed fist pump; most of them stand up.
-    const both = step(h, 0.6);
-    const pump = sin(t.mul(13)).mul(0.3);
-    const upR = mix(float(2.45).add(pump), float(2.75), both);
-    const upL = mix(float(0.55), float(2.75), both);
-    const elbowUpR = mix(float(0.5), float(0.25), both);
-    const elbowUpL = mix(float(1.3), float(0.25), both);
-    const stands = step(rand(seed, 5), 0.8);
+    // Idle: natural relaxed seated posture (arms down/hands in lap), occasional leaning or clapping.
+    const clapper = step(rand(seed, 4), excitement.mul(0.28).add(0.04));
+    const leaner = step(0.68, rand(seed, 21)).mul(clapper.oneMinus());
+    const clap = sin(t.mul(15)).mul(0.5).add(0.5);
+    const idleArm = mix(mix(float(0.14), float(0.32), leaner), float(0.68), clapper);
+    const idleElbow = mix(mix(float(1.12), float(1.38), leaner), float(0.82), clapper);
+    const idleSpread = mix(float(0.02), float(-0.14).add(clap.mul(0.1)), clapper);
+    // Reactions: natural fist pumps and cheers without extreme shoulder stretching.
+    const both = step(h, 0.55);
+    const pump = sin(t.mul(12.5)).mul(0.22);
+    const upR = mix(float(1.65).add(pump), float(1.95), both);
+    const upL = mix(float(0.42), float(1.95), both);
+    const elbowUpR = mix(float(0.65), float(0.45), both);
+    const elbowUpL = mix(float(1.1), float(0.45), both);
+    const stands = step(rand(seed, 5), 0.78);
     return {
       armL: mix(idleArm, upL, react),
       armR: mix(idleArm, upR, react),
       elbowL: mix(idleElbow, elbowUpL, react),
       elbowR: mix(idleElbow, elbowUpR, react),
-      spread: mix(idleSpread, float(0.35), react.mul(both)),
+      spread: mix(idleSpread, float(0.28), react.mul(both)),
       stand: react.mul(stands),
-      lean: excitement.mul(-0.14).sub(sin(t.mul(0.9)).mul(0.04)),
-      bob: sin(t.mul(float(6).add(h.mul(4))))
+      lean: excitement
+        .mul(-0.12)
+        .sub(leaner.mul(0.12))
+        .sub(sin(t.mul(0.85)).mul(0.035)),
+      bob: sin(t.mul(float(5.5).add(h.mul(3.5))))
         .max(0)
-        .mul(excitement.mul(0.03).add(0.004)),
+        .mul(excitement.mul(0.026).add(0.004)),
     };
   }
 
@@ -752,68 +756,85 @@ export class Crowd {
 
   private palette(seed: F) {
     const skin = mix(
-      mix(vec3(0.76, 0.51, 0.41), vec3(0.5, 0.3, 0.21), rand(seed, 10).mul(2).min(1)),
-      vec3(0.22, 0.12, 0.09),
+      mix(vec3(0.74, 0.52, 0.41), vec3(0.52, 0.33, 0.23), rand(seed, 10).mul(2).min(1)),
+      vec3(0.23, 0.13, 0.09),
       rand(seed, 10).mul(2).sub(1).max(0),
     );
-    // Twelve of twenty shirt tones are dark/neutral, with muted colour and one rare bright red.
+    // Fight-night evening crowd: mostly dark jackets, blazers, hoodies and tees with subtle muted accents.
     const shirt = pick(
       [
-        0x141517, 0x202124, 0x2c2e32, 0x3c3e42, 0x18222f, 0x253448, 0x35465a, 0x65676a, 0x8c8b86, 0xb2ada4,
-        0xd0c9bb, 0x6c655b, 0x535d4e, 0x4f5d6b, 0x674a48, 0x5a624c, 0x61596b, 0x796c5a, 0x6d4c3c, 0xb34731,
+        0x111215, 0x181a1f, 0x22252b, 0x2c3037, 0x151e2b, 0x1d293a, 0x283649, 0x3b3f45, 0x525559, 0x76746e,
+        0x9d978c, 0xc4bdb0, 0x3f3832, 0x353e34, 0x394552, 0x4f2c2d, 0x3e4637, 0x423a4a, 0x594a3c, 0x8a2c24,
       ],
       rand(seed, 11),
     );
     const pants = pick(
-      [0x151619, 0x232427, 0x303136, 0x1b2636, 0x2f3b4c, 0x5f6062, 0x817d74, 0x706553, 0x4b5546, 0x435367],
+      [0x111216, 0x1b1d22, 0x25282e, 0x16202e, 0x243040, 0x3c3e42, 0x58544d, 0x4c4438, 0x353c34, 0x2e3b4b],
       rand(seed, 12),
     );
-    const hair = pick([0x0b0807, 0x1c120b, 0x3a2414, 0x8a6a3a, 0x7a7a78, 0x5a2410], rand(seed, 13));
+    const hair = pick([0x0a0706, 0x18100a, 0x321f12, 0x6f5430, 0x6e6e6c, 0x4a1f10], rand(seed, 13));
     const hat = pick(
       [
-        0x141619, 0x202226, 0x2c2f33, 0x383b40, 0x1a2635, 0x263448, 0x394a5e, 0x626467, 0x87857e, 0xb0aa9f,
-        0xd0cabc, 0x625a4e, 0x493f36, 0x292a2d, 0x525f4b, 0x566170, 0x6b4f4c, 0x64694e, 0x70665a, 0xb34731,
+        0x121418, 0x1c1e23, 0x26292f, 0x32353b, 0x172130, 0x222e40, 0x324052, 0x505256, 0x706e68, 0x948e84,
+        0xb8b1a4, 0x4f483e, 0x3c342c, 0x232528, 0x404b3b, 0x454f5c, 0x553c3a, 0x50553f, 0x5c5348, 0x8a2c24,
       ],
       rand(seed, 14),
     );
-    const capped = step(0.85, rand(seed, 6));
-    const sleeves = step(0.55, rand(seed, 15));
-    const shoes = pick([0x18181a, 0x18181a, 0x323335, 0x6b5f50, 0x8d8a82], rand(seed, 16));
+    const capped = step(0.86, rand(seed, 6));
+    const sleeves = step(0.62, rand(seed, 15));
+    const shoes = pick([0x141417, 0x18181b, 0x28292d, 0x4c4339, 0x706d67], rand(seed, 16));
     return { skin, shirt, pants, hair: mix(hair, hat, capped), hat, sleeves, shoes };
   }
 
   /**
-   * Dim, warm stand lighting falling off up the banks (matches the arena's spill), plus a soft warm
-   * house-light wash on the upper rows so the back of the stands reads as people, not black.
+   * Directional fight-night arena lighting: warm ring-rig spill and crisp top/shoulder rim on the
+   * near rows, falling smoothly into dramatic dark stadium depth with warm house-light pools.
    */
-  private shade(albedo: V3, material: THREE.MeshStandardNodeMaterial) {
+  private shade(albedo: V3, material: THREE.MeshStandardNodeMaterial, seed?: F) {
     const y = positionWorld.y;
     const radial = positionWorld.x.mul(positionWorld.x).add(positionWorld.z.mul(positionWorld.z)).pow(0.5);
-    const farRows = smoothstep(6.2, 17.9, radial);
-    const falloff = float(1).sub(y.add(1.1).div(5.8).clamp(0, 0.72));
-    const distanceFalloff = float(1).sub(farRows.mul(0.15));
-    const heightLight = float(1).sub(smoothstep(0.6, 5.8, y).mul(0.38));
-    material.colorNode = albedo.mul(falloff).mul(distanceFalloff);
-    const spill = albedo
-      .mul(vec3(0.5, 0.12, 0.055))
-      .mul(falloff.mul(falloff).mul(heightLight).mul(distanceFalloff))
-      .mul(
-        sin(positionWorld.x.mul(0.55).add(positionWorld.z.mul(0.66)))
-          .mul(0.3)
-          .add(0.7),
-      );
-    // Modulate upper-stand house light into arena-rig pools so rows have light/shadow rhythm.
-    const pool = sin(positionWorld.x.mul(0.38))
-      .mul(cos(positionWorld.z.mul(0.38)))
-      .mul(0.55)
-      .add(0.65)
-      .clamp(0.2, 1.2);
-    const house = albedo
-      .mul(vec3(farRows.mul(0.2).add(0.13), 0.07, 0.03))
-      .mul(heightLight)
-      .mul(distanceFalloff)
-      .mul(pool);
-    material.emissiveNode = spill.add(house).mul(vec3(5.9, 14, 13.7));
+    const nearRing = float(1).sub(smoothstep(4.2, 11.5, radial));
+    const farRows = smoothstep(7.0, 18.5, radial);
+    const heightFalloff = float(1).sub(smoothstep(-0.4, 5.6, y).mul(0.62));
+
+    // Directional key from the overhead ring rig (0, 6.8, 0) + subtle top-down shoulder/head rim.
+    const toRig = vec3(0, 6.8, 0).sub(positionWorld).normalize();
+    const ndotl = normalWorld.dot(toRig).mul(0.58).add(0.42).clamp(0.14, 1.0);
+    const topRim = smoothstep(0.2, 0.88, normalWorld.y).mul(0.32);
+    const sideWrap = normalWorld.dot(toRig).negate().max(0).mul(0.12);
+
+    // Modulate upper-stand house light into arena-rig pools so rows have natural light/shadow rhythm.
+    const pool = sin(positionWorld.x.mul(0.42))
+      .mul(cos(positionWorld.z.mul(0.42)))
+      .mul(0.48)
+      .add(0.58)
+      .clamp(0.18, 1.12);
+
+    const depthAtten = mix(float(0.95), float(0.26), farRows).mul(heightFalloff);
+    material.colorNode = albedo.mul(depthAtten);
+
+    // Warm ring-spill directional bounce on faces/chests + cool arena ambient + warm house pools.
+    const keyLight = albedo
+      .mul(vec3(1.18, 1.06, 0.94))
+      .mul(ndotl)
+      .mul(nearRing.mul(0.62).add(0.18))
+      .mul(heightFalloff);
+    const rimLight = albedo
+      .mul(vec3(0.95, 0.98, 1.08))
+      .mul(topRim)
+      .mul(mix(float(0.55), float(0.28), farRows));
+    const houseLight = albedo
+      .mul(vec3(0.62, 0.56, 0.48))
+      .mul(ndotl.mul(0.65).add(0.35))
+      .mul(pool)
+      .mul(farRows.mul(0.22).add(0.1))
+      .mul(heightFalloff);
+    const coolAmbient = albedo
+      .mul(vec3(0.08, 0.1, 0.15))
+      .mul(sideWrap.add(0.55))
+      .mul(depthAtten);
+    void seed;
+    material.emissiveNode = keyLight.add(rimLight).add(houseLight).add(coolAmbient);
   }
 
   private bodyMaterial(bake = false): THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial {
@@ -945,7 +966,7 @@ export class Crowd {
         .mul(step(float(0.75), rand(seed, 26)));
       albedo = mix(albedo, c.hair, beard.mul(0.13));
     }
-    this.shade(albedo.mul(0.65), m);
+    this.shade(albedo.mul(0.74), m, seed);
     return m;
   }
 
@@ -976,7 +997,7 @@ export class Crowd {
     const c = this.palette(seed);
     const other = mix(c.pants, c.hair, 0.3);
     const albedo = mix(mix(other, c.shirt, sample.y), c.skin, sample.z).mul(sample.x);
-    this.shade(albedo.mul(0.62), m);
+    this.shade(albedo.mul(0.72), m, seed);
     return m;
   }
 
