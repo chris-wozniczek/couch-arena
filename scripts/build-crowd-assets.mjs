@@ -1,27 +1,22 @@
 #!/usr/bin/env node
 /**
- * Converts Quaternius CC0 Ultimate Modular Characters GLBs into a single compact binary
- * (`public/models/crowd.bin`) with two LODs per archetype, arms-down rest pose, semantic part IDs,
- * and smooth limb weights derived from the authored skin weights.
+ * Converts realistic CC0 human GLBs from mint.gg into a single compact binary
+ * (`public/models/crowd.bin`) with two LODs per archetype, natural arms-down rest pose,
+ * texture-guided semantic part IDs, and smooth anatomical limb weights.
  *
  * Usage: node scripts/build-crowd-assets.mjs [source-dir]
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { MeshoptSimplifier } from 'meshoptimizer';
+import sharp from 'sharp';
+import { NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { MeshoptDecoder, MeshoptSimplifier } from 'meshoptimizer';
 
-globalThis.ProgressEvent ??= class extends Event {
-  constructor(type, init = {}) {
-    super(type);
-    Object.assign(this, init);
-  }
-};
-
+await MeshoptDecoder.ready;
 await MeshoptSimplifier.ready;
 
-const SRC = process.argv[2] ?? '/home/ubuntu/work/quaternius';
+const SRC = process.argv[2] ?? '/tmp/mint';
 const OUT = path.resolve('public/models/crowd.bin');
 
 // Part IDs shared with src/render/crowd.ts.
@@ -33,304 +28,249 @@ const PART = {
   SHOES: 4,
   EYES: 5,
   ACCENT: 6,
-  IRIS: 8,
-  PUPIL: 9,
   TIE: 10,
 };
 
+// Index 2 is SUIT_ARCHETYPE_INDEX in src/render/crowd.ts; indices 6-7 are female.
 const ARCHETYPES = [
-  {
-    file: 'modular_men_Casual.glb',
-    map: (mesh, mat) => {
-      if (mat === 'Skin') return PART.SKIN;
-      if (mat === 'Eye') return PART.EYES;
-      if (mat === 'Eyebrows') return PART.HAIR;
-      if (mat === 'Hair') return PART.HAIR;
-      if (mesh.includes('Feet')) return mat === 'White' ? PART.ACCENT : PART.SHOES;
-      if (mesh.includes('Legs')) return PART.PANTS;
-      return PART.SHIRT;
-    },
-  },
-  {
-    file: 'modular_men_Casual2.glb',
-    map: (mesh, mat) => {
-      if (mat === 'Skin' || mat === 'Skin_Darker') return PART.SKIN;
-      if (mat === 'Eye') return PART.EYES;
-      if (mat === 'Eyebrows') return PART.HAIR;
-      if (mat === 'Hair') return PART.HAIR;
-      if (mesh.includes('Feet')) return mat === 'White' ? PART.ACCENT : PART.SHOES;
-      if (mesh.includes('Legs')) return PART.PANTS;
-      return PART.SHIRT;
-    },
-  },
-  {
-    file: 'modular_men_Suit.glb',
-    map: (mesh, mat) => {
-      if (mat === 'Skin') return PART.SKIN;
-      if (mat === 'Eye') return PART.EYES;
-      if (mat === 'Eyebrows') return PART.HAIR;
-      if (mat === 'Hair') return PART.HAIR;
-      if (mesh.includes('Feet')) return PART.SHOES;
-      if (mesh.includes('Legs')) return PART.PANTS;
-      if (mat === 'Tie') return PART.TIE;
-      if (mat === 'White') return PART.ACCENT;
-      return PART.SHIRT;
-    },
-  },
-  {
-    file: 'Adventurer.gltf',
-    map: (mesh, mat) => {
-      if (mat === 'Skin') return PART.SKIN;
-      if (mat === 'Eye') return PART.EYES;
-      if (mat === 'Eyebrows') return PART.HAIR;
-      if (mat === 'Hair') return PART.HAIR;
-      if (mat === 'Gold' || mat === 'Brown2') return PART.ACCENT;
-      if (mat === 'Grey' || mat === 'Black') return PART.SHOES;
-      if (mat === 'Brown') return PART.PANTS;
-      return PART.SHIRT;
-    },
-  },
-  {
-    file: 'Farmer.gltf',
-    map: (mesh, mat) => {
-      if (mat === 'Skin') return PART.SKIN;
-      if (mat === 'Eye') return PART.EYES;
-      if (mat === 'Eyebrows') return PART.HAIR;
-      if (mat === 'Beige') return PART.ACCENT;
-      if (mat === 'Red') return PART.ACCENT;
-      if (mesh.includes('Pants')) return PART.PANTS;
-      if (mat === 'Brown2') return PART.SHOES;
-      if (mat === 'Brown') return PART.SHIRT;
-      return PART.SHIRT;
-    },
-  },
-  {
-    file: 'Punk.gltf',
-    map: (mesh, mat) => {
-      if (mat === 'Skin') return PART.SKIN;
-      if (mat === 'Eye') return PART.EYES;
-      if (mat === 'Eyebrows') return PART.HAIR;
-      if (mat === 'Red' || mat === 'Red_Dark') return PART.HAIR;
-      if (mat === 'Earrings' || mat === 'White') return PART.ACCENT;
-      if (mat === 'LightBlue') return PART.PANTS;
-      return PART.SHIRT;
-    },
-  },
-  {
-    file: 'modular_women_Casual.glb',
-    map: (mesh, mat) => {
-      if (mat === 'Skin') return PART.SKIN;
-      if (mat === 'Brown') return PART.EYES;
-      if (mat.startsWith('Hair')) return PART.HAIR;
-      if (mesh.includes('Feet')) return PART.SHOES;
-      if (mesh.includes('Legs')) return PART.PANTS;
-      return PART.SHIRT;
-    },
-  },
-  {
-    file: 'modular_women_Formal.glb',
-    map: (mesh, mat) => {
-      if (mat === 'Skin') return PART.SKIN;
-      if (mat === 'Brown') return PART.EYES;
-      if (mesh.includes('Feet')) return PART.SHOES;
-      if (mesh.includes('Head') && mat === 'Red') return PART.HAIR;
-      if (mesh.includes('Legs')) return PART.PANTS;
-      if (mat === 'Gold') return PART.ACCENT;
-      return PART.SHIRT;
-    },
-  },
+  { file: 'realistic-bearded-man.glb', height: 1.79, female: false, suit: false },
+  { file: 'realistic-bald-man.glb', height: 1.81, female: false, suit: false },
+  { file: 'groom-in-black-tuxedo.glb', height: 1.79, female: false, suit: true },
+  { file: 'realistic-young-arab-man.glb', height: 1.77, female: false, suit: false },
+  { file: 'realistic-man.glb', height: 1.8, female: false, suit: false },
+  { file: 'realistic-male-character.glb', height: 1.78, female: false, suit: false },
+  { file: 'realistic-female-character.glb', height: 1.66, female: true, suit: false },
+  { file: 'woman-in-casual-clothes.glb', height: 1.67, female: true, suit: false },
 ];
 
-// Scale Quaternius (~1.86m) to ~1.72m and place seat/hips at y = 0.08, centred on z = 0.
-const SCALE = 0.925;
-const ARM_DOWN_RAD = 1.38; // ~79° down from T-pose so arms hang naturally at the sides.
+const LOD_TARGETS = [1250, 520];
 const POS_SCALE = 4096;
+const FLOOR_Y = -0.76;
 
-const LOD_TARGETS = [1250, 360]; // triangles per archetype (near, mid)
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const smoothstep = (e0, e1, x) => {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+};
 
-function boneLimbInfo(name) {
-  if (/^(UpperArm|LowerArm|Hand|Index|Middle|Ring|Pinky|Thumb).*L$/.test(name)) {
-    const lower = /^(LowerArm|Hand|Index|Middle|Ring|Pinky|Thumb)/.test(name);
-    return { limb: 1, lower };
+function classifyPart(nx, ny, nz, r, g, b, arch) {
+  // nx, ny, nz in normalized standing coordinates (y in 0..H, feet at 0).
+  const H = arch.height;
+  const yf = ny / H; // 0 = sole, 1 = crown
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  const maxC = Math.max(r, g, b);
+  const minC = Math.min(r, g, b);
+  const sat = maxC > 0.01 ? (maxC - minC) / maxC : 0;
+  const isSkinColor = r > g * 1.04 && g > b * 1.02 && lum > 0.16 && lum < 0.88 && sat > 0.09 && sat < 0.65;
+
+  // Shoes
+  if (yf < 0.068) return PART.SHOES;
+
+  // Head / Hair / Face
+  if (yf > 0.84) {
+    // Back or top of head, or dark hair/beard regions.
+    if (yf > 0.945 && !isSkinColor) return PART.HAIR;
+    if (nz < -0.015 && !isSkinColor) return PART.HAIR;
+    if (yf > 0.89 && lum < 0.26) return PART.HAIR;
+    if (!isSkinColor && lum < 0.24) return PART.HAIR;
+    // Female long hair draping around neck/back.
+    if (arch.female && nz < 0.02 && !isSkinColor) return PART.HAIR;
+    return PART.SKIN;
   }
-  if (/^(UpperArm|LowerArm|Hand|Index|Middle|Ring|Pinky|Thumb).*R$/.test(name)) {
-    const lower = /^(LowerArm|Hand|Index|Middle|Ring|Pinky|Thumb)/.test(name);
-    return { limb: 2, lower };
+
+  // Long hair behind upper back for female archetypes.
+  if (arch.female && yf > 0.72 && nz < -0.055 && !isSkinColor && lum < 0.42) {
+    return PART.HAIR;
   }
-  if (/^(UpperLeg|LowerLeg|Foot).*L$/.test(name)) {
-    const lower = /^(LowerLeg|Foot)/.test(name);
-    return { limb: 3, lower };
+
+  // Neck
+  if (yf > 0.81 && Math.abs(nx) < 0.075) {
+    if (isSkinColor) return PART.SKIN;
   }
-  if (/^(UpperLeg|LowerLeg|Foot).*R$/.test(name)) {
-    const lower = /^(LowerLeg|Foot)/.test(name);
-    return { limb: 4, lower };
+
+  // Hands / bare forearms
+  if (Math.abs(nx) > 0.19 && yf > 0.4 && yf < 0.68 && isSkinColor) {
+    return PART.SKIN;
   }
-  return { limb: 0, lower: false };
+
+  // Suit archetype: separate white dress shirt chest V and dark tie.
+  if (arch.suit && yf >= 0.56 && yf <= 0.83 && nz > 0.03 && Math.abs(nx) < 0.09) {
+    if (Math.abs(nx) < 0.025 && yf > 0.62 && yf < 0.81 && lum < 0.35) {
+      return PART.TIE;
+    }
+    if (lum > 0.52 && sat < 0.18) {
+      return PART.ACCENT;
+    }
+  }
+
+  // Pants / Lower body
+  if (yf < 0.525) return PART.PANTS;
+
+  // Shirt / Jacket
+  return PART.SHIRT;
 }
 
-function rotateBoneWorld(bone, worldQuat) {
-  const parentQ = new THREE.Quaternion();
-  const boneQ = new THREE.Quaternion();
-  bone.parent.getWorldQuaternion(parentQ);
-  bone.getWorldQuaternion(boneQ);
-  bone.quaternion.copy(parentQ.invert().multiply(worldQuat).multiply(boneQ));
-  bone.updateMatrixWorld(true);
+function computeLimbRig(x, ny, H, female) {
+  // Returns [limbId (0..4), limbW (0..1), lowerW (0..1)]
+  // 0 = torso/head, 1 = left arm (+X), 2 = right arm (-X), 3 = left leg (+X), 4 = right leg (-X)
+  const yf = ny / H;
+  const ax = Math.abs(x);
+
+  // Arms: strictly outside torso width, between fingertips (~0.43 H) and shoulder (~0.83 H).
+  const baseTorsoHalf = female ? 0.165 : 0.192;
+  const armSideX = baseTorsoHalf + smoothstep(0.68, 0.81, yf) * 0.025;
+  if (yf > 0.42 && yf < 0.84 && ax > armSideX) {
+    const limbId = x >= 0 ? 1 : 2;
+    const limbW = smoothstep(armSideX, armSideX + 0.045, ax) * (1 - smoothstep(0.8, 0.84, yf));
+    const lowerW = limbW * (1 - smoothstep(0.59, 0.66, yf));
+    return [limbId, limbW, lowerW];
+  }
+
+  // Legs: below hip (~0.52 H).
+  if (yf < 0.53) {
+    const limbId = x >= 0 ? 3 : 4;
+    const limbW = 1 - smoothstep(0.46, 0.53, yf);
+    const lowerW = limbW * (1 - smoothstep(0.24, 0.3, yf));
+    return [limbId, limbW, lowerW];
+  }
+
+  return [0, 0, 0];
 }
 
-/** Weld duplicate vertices that share position, normal (quantized) and part. */
-function weldAndSimplify(verts, tris, targetTris, headY) {
+function weldVertices(verts, tris) {
   const map = new Map();
-  const pos = [];
-  const nor = [];
-  const rig = [];
-  const remap = new Uint32Array(verts.length);
+  const outVerts = [];
+  const remap = new Int32Array(verts.length);
   for (let i = 0; i < verts.length; i++) {
     const v = verts[i];
-    const precision = v.part === PART.SKIN && v.py > headY ? 1000 : 2000;
-    const key = [
-      Math.round(v.px * precision),
-      Math.round(v.py * precision),
-      Math.round(v.pz * precision),
-      v.part,
-      v.limb,
-    ].join(',');
-    let id = map.get(key);
-    if (id === undefined) {
-      id = pos.length / 3;
-      map.set(key, id);
-      pos.push(v.px, v.py, v.pz);
-      nor.push(v.nx, v.ny, v.nz);
-      rig.push(v.part, v.limb, v.limbW, v.lowerW);
-    } else {
-      // Average normals and weights when welding identical positions of the same part.
-      nor[id * 3] += v.nx;
-      nor[id * 3 + 1] += v.ny;
-      nor[id * 3 + 2] += v.nz;
+    const key = `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)}`;
+    let idx = map.get(key);
+    if (idx === undefined) {
+      idx = outVerts.length;
+      map.set(key, idx);
+      outVerts.push(v);
     }
-    remap[i] = id;
+    remap[i] = idx;
   }
-  const vCount = pos.length / 3;
-  for (let i = 0; i < vCount; i++) {
-    const x = nor[i * 3];
-    const y = nor[i * 3 + 1];
-    const z = nor[i * 3 + 2];
-    const l = Math.hypot(x, y, z) || 1;
-    nor[i * 3] = x / l;
-    nor[i * 3 + 1] = y / l;
-    nor[i * 3 + 2] = z / l;
-  }
-  const posF32 = new Float32Array(pos);
-  const byPart = new Map();
+  const outTris = [];
   for (let i = 0; i < tris.length; i += 3) {
     const a = remap[tris[i]];
     const b = remap[tris[i + 1]];
     const c = remap[tris[i + 2]];
-    const part = rig[a * 4];
-    if (!byPart.has(part)) byPart.set(part, []);
-    byPart.get(part).push(a, b, c);
+    if (a !== b && b !== c && a !== c) outTris.push(a, b, c);
   }
+  return { verts: outVerts, tris: outTris };
+}
 
-  // Small face features collapse readily when the whole character is simplified as one surface.
-  // Keep the semantic eye/brow part intact, and spend the remaining triangle budget proportionally.
-  const eyes = byPart.get(PART.EYES) ?? [];
-  const otherParts = [...byPart.entries()].filter(([part]) => part !== PART.EYES);
-  const otherCount = otherParts.reduce((sum, [, indices]) => sum + indices.length / 3, 0);
-  const otherBudget = Math.max(0, targetTris - eyes.length / 3);
-  const simplified = [...eyes];
-  for (const [, indices] of otherParts) {
-    const triangles = indices.length / 3;
-    const partTarget = Math.min(triangles, Math.max(1, Math.floor((triangles / otherCount) * otherBudget)));
-    let partIndices = new Uint32Array(indices);
-    if (triangles > partTarget) {
-      for (let error = 0.025; ; error = Math.min(1, error * 2)) {
-        [partIndices] = MeshoptSimplifier.simplify(
-          new Uint32Array(indices),
-          posF32,
-          3,
-          partTarget * 3,
-          error,
-          [],
-        );
-        if (partIndices.length / 3 <= partTarget || error === 1) break;
+function simplifyMesh(verts, tris, targetTris, H) {
+  const posArr = new Float32Array(verts.length * 3);
+  for (let i = 0; i < verts.length; i++) {
+    posArr[i * 3] = verts[i].x;
+    posArr[i * 3 + 1] = verts[i].y;
+    posArr[i * 3 + 2] = verts[i].z;
+  }
+  const idxArr = new Uint32Array(tris);
+  const [simplified] = MeshoptSimplifier.simplify(idxArr, posArr, 3, targetTris * 3, 0.15);
+
+  // First compact used vertices and compute smooth normals.
+  const remap = new Int32Array(verts.length).fill(-1);
+  const tmpVerts = [];
+  const tmpIdx = [];
+  for (let i = 0; i < simplified.length; i += 3) {
+    const ia = simplified[i],
+      ib = simplified[i + 1],
+      ic = simplified[i + 2];
+    const va = verts[ia],
+      vb = verts[ib],
+      vc = verts[ic];
+    // Drop fused photogrammetry bridge triangles between arm and torso/hip strictly below the
+    // armpit (avgYf < 0.67) so shoulder connections stay intact at every LOD while raising arms
+    // never stretches a "bat-wing" web from the waist/hip.
+    const limbs = [va.limbId, vb.limbId, vc.limbId];
+    const hasArm = limbs.some((l) => l === 1 || l === 2);
+    const hasNonArm = limbs.some((l) => l === 0 || l === 3 || l === 4);
+    const avgYf = ((va.y + vb.y + vc.y) / 3 - FLOOR_Y) / H;
+    const wSpan = Math.max(va.limbW, vb.limbW, vc.limbW) - Math.min(va.limbW, vb.limbW, vc.limbW);
+    if (hasArm && ((hasNonArm && avgYf < 0.67) || (wSpan > 0.72 && avgYf < 0.68))) continue;
+
+    for (const old of [ia, ib, ic]) {
+      let nv = remap[old];
+      if (nv === -1) {
+        nv = tmpVerts.length;
+        remap[old] = nv;
+        const v = verts[old];
+        tmpVerts.push({ ...v, nx: 0, ny: 0, nz: 0 });
       }
+      tmpIdx.push(nv);
     }
-    simplified.push(...partIndices);
   }
-  const simpIdx = new Uint32Array(simplified);
 
-  // Compact only referenced vertices.
-  const used = new Int32Array(vCount).fill(-1);
-  const outPos = [];
-  const outNor = [];
-  const outRig = [];
-  const outIdx = new Uint16Array(simpIdx.length);
-  let next = 0;
-  for (let i = 0; i < simpIdx.length; i++) {
-    const old = simpIdx[i];
-    let n = used[old];
-    if (n === -1) {
-      n = next++;
-      used[old] = n;
-      outPos.push(posF32[old * 3], posF32[old * 3 + 1], posF32[old * 3 + 2]);
-      outNor.push(nor[old * 3], nor[old * 3 + 1], nor[old * 3 + 2]);
-      outRig.push(rig[old * 4], rig[old * 4 + 1], rig[old * 4 + 2], rig[old * 4 + 3]);
-    }
-    outIdx[i] = n;
+  for (let i = 0; i < tmpIdx.length; i += 3) {
+    const a = tmpVerts[tmpIdx[i]];
+    const b = tmpVerts[tmpIdx[i + 1]];
+    const c = tmpVerts[tmpIdx[i + 2]];
+    const abx = b.x - a.x,
+      aby = b.y - a.y,
+      abz = b.z - a.z;
+    const acx = c.x - a.x,
+      acy = c.y - a.y,
+      acz = c.z - a.z;
+    const fnx = aby * acz - abz * acy;
+    const fny = abz * acx - abx * acz;
+    const fnz = abx * acy - aby * acx;
+    a.nx += fnx;
+    a.ny += fny;
+    a.nz += fnz;
+    b.nx += fnx;
+    b.ny += fny;
+    b.nz += fnz;
+    c.nx += fnx;
+    c.ny += fny;
+    c.nz += fnz;
   }
-  return {
-    vertCount: next,
-    idxCount: outIdx.length,
-    pos: outPos,
-    nor: outNor,
-    rig: outRig,
-    idx: outIdx,
-  };
+  for (const v of tmpVerts) {
+    const len = Math.hypot(v.nx, v.ny, v.nz) || 1;
+    const rx = (v.nx / len) * 0.55 + v.onx * 0.45;
+    const ry = (v.ny / len) * 0.55 + v.ony * 0.45;
+    const rz = (v.nz / len) * 0.55 + v.onz * 0.45;
+    const rlen = Math.hypot(rx, ry, rz) || 1;
+    v.nx = rx / rlen;
+    v.ny = ry / rlen;
+    v.nz = rz / rlen;
+  }
+
+  // Split vertices across semantic `part` boundaries so every triangle has a single uniform `part`
+  // ID (prevents GPU interpolation from passing through PART.SKIN = 1 between SHIRT = 0 and PANTS = 2).
+  const outVerts = [];
+  const outIdx = new Uint16Array(tmpIdx.length);
+  const splitMap = new Map();
+  for (let i = 0; i < tmpIdx.length; i += 3) {
+    const ia = tmpIdx[i],
+      ib = tmpIdx[i + 1],
+      ic = tmpIdx[i + 2];
+    const pa = tmpVerts[ia].part,
+      pb = tmpVerts[ib].part,
+      pc = tmpVerts[ic].part;
+    const triPart = pa === pb || pa === pc ? pa : pb === pc ? pb : pa;
+    for (let k = 0; k < 3; k++) {
+      const vi = tmpIdx[i + k];
+      const key = `${vi}:${triPart}`;
+      let nv = splitMap.get(key);
+      if (nv === undefined) {
+        nv = outVerts.length;
+        splitMap.set(key, nv);
+        outVerts.push({ ...tmpVerts[vi], part: triPart });
+      }
+      outIdx[i + k] = nv;
+    }
+  }
+  return { verts: outVerts, idx: outIdx };
 }
 
-function appendEyeDetails(lod, verts) {
-  const eyes = [[], []];
-  for (const v of verts) {
-    if (v.part === PART.EYES) eyes[v.px < 0 ? 0 : 1].push(v);
-  }
-  const indices = Array.from(lod.idx);
-  const segments = 8;
-  const addDisc = (part, cx, cy, cz, rx, ry) => {
-    const center = lod.pos.length / 3;
-    lod.pos.push(cx, cy, cz);
-    lod.nor.push(0, 0, 1);
-    lod.rig.push(part, 0, 0, 0);
-    for (let i = 0; i < segments; i++) {
-      const angle = (i / segments) * Math.PI * 2;
-      lod.pos.push(cx + Math.cos(angle) * rx, cy + Math.sin(angle) * ry, cz);
-      lod.nor.push(0, 0, 1);
-      lod.rig.push(part, 0, 0, 0);
-    }
-    for (let i = 0; i < segments; i++) {
-      indices.push(center, center + 1 + i, center + 1 + ((i + 1) % segments));
-    }
-  };
+const io = new NodeIO()
+  .registerExtensions(ALL_EXTENSIONS)
+  .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
 
-  for (const eye of eyes) {
-    if (eye.length < 4) continue;
-    const minX = Math.min(...eye.map((v) => v.px));
-    const maxX = Math.max(...eye.map((v) => v.px));
-    const minY = Math.min(...eye.map((v) => v.py));
-    const maxY = Math.max(...eye.map((v) => v.py));
-    const cx = eye.reduce((sum, v) => sum + v.px, 0) / eye.length;
-    const cy = eye.reduce((sum, v) => sum + v.py, 0) / eye.length;
-    const frontZ = Math.max(...eye.map((v) => v.pz)) + 0.0015;
-    const rx = Math.max(0.0015, (maxX - minX) * 0.17);
-    const ry = Math.max(0.0015, (maxY - minY) * 0.17);
-    addDisc(PART.IRIS, cx, cy, frontZ, rx, ry);
-    addDisc(PART.PUPIL, cx, cy, frontZ + 0.0008, rx * 0.34, ry * 0.34);
-  }
-
-  lod.vertCount = lod.pos.length / 3;
-  lod.idx = new Uint16Array(indices);
-  lod.idxCount = lod.idx.length;
-}
-
-const loader = new GLTFLoader();
 const chunks = [];
 const pushU32 = (...vals) => {
   const b = Buffer.alloc(vals.length * 4);
@@ -352,154 +292,133 @@ const pad4 = () => {
 pushU32(0x43525744, 1, ARCHETYPES.length, LOD_TARGETS.length);
 
 for (const arch of ARCHETYPES) {
-  const buf = fs.readFileSync(path.join(SRC, arch.file));
-  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-  const gltf = await new Promise((res, rej) => loader.parse(ab, '', res, rej));
-  gltf.scene.updateMatrixWorld(true);
+  const doc = await io.read(path.join(SRC, arch.file));
+  const prim = doc.getRoot().listMeshes()[0].listPrimitives()[0];
+  const posAttr = prim.getAttribute('POSITION');
+  const norAttr = prim.getAttribute('NORMAL');
+  const uvAttr = prim.getAttribute('TEXCOORD_0');
+  const idxAttr = prim.getIndices();
 
-  const byName = new Map();
-  gltf.scene.traverse((o) => {
-    if (o.isBone) byName.set(o.name, o);
-  });
-
-  // Lower arms from T-pose into natural arms-at-sides rest pose.
-  const qL = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -ARM_DOWN_RAD);
-  const qR = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), ARM_DOWN_RAD);
-  rotateBoneWorld(byName.get('UpperArmL'), qL);
-  rotateBoneWorld(byName.get('UpperArmR'), qR);
-  gltf.scene.updateMatrixWorld(true);
-
-  // Align all archetypes by the floor (y=0 -> -0.76m below seat) and body centre (z=0.06),
-  // so men and women stand on the same terrace height with natural relative stature.
-  const toLocal = (v) => new THREE.Vector3(v.x * SCALE, v.y * SCALE - 0.76, (v.z - 0.06) * SCALE);
-
-  const getPivot = (name) => {
-    const p = new THREE.Vector3();
-    byName.get(name).getWorldPosition(p);
-    return toLocal(p);
-  };
-  const shL = getPivot('UpperArmL');
-  const elL = getPivot('LowerArmL');
-  const hipL = getPivot('UpperLegL');
-  const knL = getPivot('LowerLegL');
-  // Store symmetric positive-side pivots: [shoulderX, shoulderY, elbowX, elbowY, hipX, hipY, kneeX, kneeY].
-  pushF32([Math.abs(shL.x), shL.y, Math.abs(elL.x), elL.y, Math.abs(hipL.x), hipL.y, Math.abs(knL.x), knL.y]);
-
-  // Bake skinned rest-pose vertices + smooth limb weights across all SkinnedMeshes.
-  const verts = [];
-  const tris = [];
-  const vPos = new THREE.Vector3();
-  const vNor = new THREE.Vector3();
-  const normalMat = new THREE.Matrix3();
-
-  gltf.scene.traverse((obj) => {
-    if (!obj.isSkinnedMesh) return;
-    obj.skeleton.update();
-    const geom = obj.geometry;
-    const posAttr = geom.getAttribute('position');
-    const norAttr = geom.getAttribute('normal');
-    const siAttr = geom.getAttribute('skinIndex');
-    const swAttr = geom.getAttribute('skinWeight');
-    const idxAttr = geom.getIndex();
-    const matName = Array.isArray(obj.material) ? (obj.material[0]?.name ?? '') : (obj.material?.name ?? '');
-    const part = arch.map(obj.name, matName);
-    const bones = obj.skeleton.bones;
-    const boneMats = obj.skeleton.boneMatrices;
-    const m4 = new THREE.Matrix4();
-    const base = verts.length;
-
-    for (let i = 0; i < posAttr.count; i++) {
-      vPos.fromBufferAttribute(posAttr, i);
-      obj.applyBoneTransform(i, vPos);
-      vPos.applyMatrix4(obj.matrixWorld);
-      const lp = toLocal(vPos);
-
-      // Skin the normal using the same 4 bone matrices.
-      vNor.fromBufferAttribute(norAttr, i);
-      const sn = new THREE.Vector3();
-      const sIdx = [siAttr.getX(i), siAttr.getY(i), siAttr.getZ(i), siAttr.getW(i)];
-      const sWgt = [swAttr.getX(i), swAttr.getY(i), swAttr.getZ(i), swAttr.getW(i)];
-      const limbSum = [0, 0, 0, 0, 0];
-      const lowerSum = [0, 0, 0, 0, 0];
-      for (let k = 0; k < 4; k++) {
-        const w = sWgt[k];
-        if (w <= 0) continue;
-        m4.fromArray(boneMats, sIdx[k] * 16);
-        normalMat.getNormalMatrix(m4);
-        sn.addScaledVector(vNor.clone().applyMatrix3(normalMat), w);
-        const info = boneLimbInfo(bones[sIdx[k]].name);
-        limbSum[info.limb] += w;
-        if (info.lower) lowerSum[info.limb] += w;
-      }
-      normalMat.getNormalMatrix(obj.matrixWorld);
-      sn.applyMatrix3(normalMat).normalize();
-
-      // Pick dominant limb (1..4); if torso-dominated, limb = 0.
-      let bestLimb = 0;
-      let bestW = 0;
-      for (let l = 1; l <= 4; l++) {
-        if (limbSum[l] > bestW) {
-          bestW = limbSum[l];
-          bestLimb = l;
-        }
-      }
-      if (bestW < 0.05) {
-        bestLimb = 0;
-        bestW = 0;
-      }
-      const lowerW = bestLimb ? lowerSum[bestLimb] : 0;
-
-      verts.push({
-        px: lp.x,
-        py: lp.y,
-        pz: lp.z,
-        nx: sn.x,
-        ny: sn.y,
-        nz: sn.z,
-        part,
-        limb: bestLimb,
-        limbW: Math.min(255, Math.round(bestW * 255)),
-        lowerW: Math.min(255, Math.round(lowerW * 255)),
-      });
-    }
-    if (idxAttr) {
-      for (let i = 0; i < idxAttr.count; i++) tris.push(base + idxAttr.getX(i));
-    } else {
-      for (let i = 0; i < posAttr.count; i++) tris.push(base + i);
-    }
-  });
-
-  const stats = [];
-  for (const target of LOD_TARGETS) {
-    const lod = weldAndSimplify(verts, tris, target, shL.y + 0.12);
-    if (target === LOD_TARGETS[0]) appendEyeDetails(lod, verts);
-    pushU32(lod.vertCount, lod.idxCount);
-    const posBuf = Buffer.alloc(lod.vertCount * 3 * 2);
-    for (let i = 0; i < lod.pos.length; i++) {
-      posBuf.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(lod.pos[i] * POS_SCALE))), i * 2);
-    }
-    chunks.push(posBuf);
-    const norBuf = Buffer.alloc(lod.vertCount * 3);
-    for (let i = 0; i < lod.nor.length; i++) {
-      norBuf.writeInt8(Math.max(-127, Math.min(127, Math.round(lod.nor[i] * 127))), i);
-    }
-    chunks.push(norBuf);
-    chunks.push(Buffer.from(lod.rig));
-    const idxBuf = Buffer.alloc(lod.idxCount * 2);
-    for (let i = 0; i < lod.idxCount; i++) idxBuf.writeUInt16LE(lod.idx[i], i * 2);
-    chunks.push(idxBuf);
-    pad4();
-    stats.push(`${lod.vertCount}v/${lod.idxCount / 3}t`);
+  // Decode baseColor texture to 256x256 for fast semantic part classification.
+  const baseTex = prim.getMaterial()?.getBaseColorTexture();
+  const S = 256;
+  let texRaw = null;
+  if (baseTex?.getImage()) {
+    texRaw = await sharp(Buffer.from(baseTex.getImage())).resize(S, S).ensureAlpha().raw().toBuffer();
   }
-  console.log(
-    arch.file.padEnd(28),
-    'pivots:',
-    [shL.x, shL.y, elL.y, hipL.x, knL.y].map((v) => +v.toFixed(2)),
-    'LODs:',
-    stats.join(', '),
-  );
+
+  // Compute source bounds.
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity,
+    minZ = Infinity,
+    maxZ = -Infinity;
+  const tmp = [0, 0, 0];
+  for (let i = 0; i < posAttr.getCount(); i++) {
+    posAttr.getElement(i, tmp);
+    if (tmp[0] < minX) minX = tmp[0];
+    if (tmp[0] > maxX) maxX = tmp[0];
+    if (tmp[1] < minY) minY = tmp[1];
+    if (tmp[1] > maxY) maxY = tmp[1];
+    if (tmp[2] < minZ) minZ = tmp[2];
+    if (tmp[2] > maxZ) maxZ = tmp[2];
+  }
+  const cx = (minX + maxX) * 0.5;
+  const cz = (minZ + maxZ) * 0.5;
+  const scale = arch.height / (maxY - minY);
+  const H = arch.height;
+
+  // Symmetric positive-side pivots in seat-origin rest space (feet at FLOOR_Y = -0.76).
+  const pivots = [
+    arch.female ? 0.175 : 0.205, // shoulderX
+    FLOOR_Y + H * 0.8, // shoulderY
+    arch.female ? 0.205 : 0.235, // elbowX
+    FLOOR_Y + H * 0.64, // elbowY
+    arch.female ? 0.095 : 0.098, // hipX
+    FLOOR_Y + H * 0.51, // hipY
+    arch.female ? 0.095 : 0.1, // kneeX
+    FLOOR_Y + H * 0.275, // kneeY
+  ];
+  pushF32(pivots);
+
+  const verts = [];
+  const uv = [0, 0];
+  const nrm = [0, 0, 0];
+  for (let i = 0; i < posAttr.getCount(); i++) {
+    posAttr.getElement(i, tmp);
+    norAttr.getElement(i, nrm);
+    const nx = (tmp[0] - cx) * scale;
+    const ny = (tmp[1] - minY) * scale;
+    const nz = (tmp[2] - cz) * scale;
+
+    let r = 0.5,
+      g = 0.5,
+      b = 0.5;
+    if (texRaw && uvAttr) {
+      uvAttr.getElement(i, uv);
+      const px = clamp(Math.floor((((uv[0] % 1) + 1) % 1) * S), 0, S - 1);
+      const py = clamp(Math.floor((((uv[1] % 1) + 1) % 1) * S), 0, S - 1);
+      const off = (py * S + px) * 4;
+      r = texRaw[off] / 255;
+      g = texRaw[off + 1] / 255;
+      b = texRaw[off + 2] / 255;
+    }
+
+    const part = classifyPart(nx, ny, nz, r, g, b, arch);
+    const [limbId, limbW, lowerW] = computeLimbRig(nx, ny, H, arch.female);
+    verts.push({
+      x: nx,
+      y: FLOOR_Y + ny,
+      z: nz,
+      onx: nrm[0],
+      ony: nrm[1],
+      onz: nrm[2],
+      part,
+      limbId,
+      limbW,
+      lowerW,
+    });
+  }
+
+  const tris = [];
+  for (let i = 0; i < idxAttr.getCount(); i++) {
+    tris.push(idxAttr.getScalar(i));
+  }
+  const welded = weldVertices(verts, tris);
+  const actualCounts = [];
+
+  for (const targetTris of LOD_TARGETS) {
+    const lod = simplifyMesh(welded.verts, welded.tris, targetTris, H);
+    actualCounts.push(lod.idx.length / 3);
+    const vCount = lod.verts.length;
+    const iCount = lod.idx.length;
+    pushU32(vCount, iCount);
+
+    const posBuf = Buffer.alloc(vCount * 6);
+    const norBuf = Buffer.alloc(vCount * 3);
+    const rigBuf = Buffer.alloc(vCount * 4);
+    for (let i = 0; i < vCount; i++) {
+      const v = lod.verts[i];
+      posBuf.writeInt16LE(clamp(Math.round(v.x * POS_SCALE), -32768, 32767), i * 6);
+      posBuf.writeInt16LE(clamp(Math.round(v.y * POS_SCALE), -32768, 32767), i * 6 + 2);
+      posBuf.writeInt16LE(clamp(Math.round(v.z * POS_SCALE), -32768, 32767), i * 6 + 4);
+      norBuf.writeInt8(clamp(Math.round(v.nx * 127), -127, 127), i * 3);
+      norBuf.writeInt8(clamp(Math.round(v.ny * 127), -127, 127), i * 3 + 1);
+      norBuf.writeInt8(clamp(Math.round(v.nz * 127), -127, 127), i * 3 + 2);
+      rigBuf[i * 4] = v.part;
+      rigBuf[i * 4 + 1] = v.limbId;
+      rigBuf[i * 4 + 2] = clamp(Math.round(v.limbW * 255), 0, 255);
+      rigBuf[i * 4 + 3] = clamp(Math.round(v.lowerW * 255), 0, 255);
+    }
+    const idxBuf = Buffer.alloc(iCount * 2);
+    for (let i = 0; i < iCount; i++) idxBuf.writeUInt16LE(lod.idx[i], i * 2);
+    chunks.push(posBuf, norBuf, rigBuf, idxBuf);
+    pad4();
+  }
+  console.log(`${arch.file.padEnd(32)} -> LODs ${actualCounts.join('/')} tris`);
 }
 
 const out = Buffer.concat(chunks);
 fs.writeFileSync(OUT, out);
-console.log(`Wrote ${OUT} (${(out.length / 1024).toFixed(1)} KB)`);
+console.log(`Wrote ${OUT} (${out.length} bytes)`);

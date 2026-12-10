@@ -33,6 +33,7 @@ import type { QualityTier } from './engine';
 import { ArenaBounce, useTintedProbeGrid } from './bounce';
 import { ContactShadows } from './contact-shadows';
 import { Crowd, type RingsidePerson, type Stands } from './crowd';
+import type { Referee } from './referee';
 import {
   bannerTexture,
   ledPixelGridTexture,
@@ -130,6 +131,8 @@ export class Arena {
   private refereeYaw = Math.PI / 2;
   private readonly refereeAppliedPosition = new THREE.Vector3();
   private refereeAppliedYaw = 0;
+  private referee: Referee | null = null;
+  private readonly refereeFloorPos = new THREE.Vector3(-1.8, RING_FLOOR, 0);
   private refereeTransformInitialized = false;
   private refereeVisible = true;
   /** Fighter contact shadows on the canvas. */
@@ -219,6 +222,15 @@ export class Arena {
     for (const material of materials) material.dispose();
   }
 
+  setReferee(referee: Referee): void {
+    this.referee = referee;
+    this.group.add(referee.root);
+    this.crowd.setRefereeVisible(false);
+    this.refereeFloorPos.set(this.refereePosition.x, RING_FLOOR, this.refereePosition.z);
+    referee.setTransform(this.refereeFloorPos, this.refereeYaw, 0);
+    referee.setVisible(this.refereeVisible);
+  }
+
   setRefereeFighters(first: THREE.Object3D, second: THREE.Object3D): void {
     this.refereeFighters = [first, second];
     this.refereeTransformInitialized = false;
@@ -228,7 +240,12 @@ export class Arena {
     if (this.refereeVisible === visible) return;
     this.refereeVisible = visible;
     this.refereeTransformInitialized = false;
-    this.crowd.setRefereeVisible(visible);
+    if (this.referee) {
+      this.referee.setVisible(visible);
+      this.crowd.setRefereeVisible(false);
+    } else {
+      this.crowd.setRefereeVisible(visible);
+    }
   }
 
   private updateReferee(dt: number): void {
@@ -272,7 +289,13 @@ export class Arena {
       Math.sin(this.refereeYaw - this.refereeAppliedYaw),
       Math.cos(this.refereeYaw - this.refereeAppliedYaw),
     );
-    if (
+    if (this.referee) {
+      this.refereeFloorPos.set(this.refereePosition.x, RING_FLOOR, this.refereePosition.z);
+      this.referee.setTransform(this.refereeFloorPos, this.refereeYaw, dt);
+      this.refereeAppliedPosition.copy(this.refereePosition);
+      this.refereeAppliedYaw = this.refereeYaw;
+      this.refereeTransformInitialized = true;
+    } else if (
       !this.refereeTransformInitialized ||
       this.refereePosition.distanceToSquared(this.refereeAppliedPosition) > REFEREE_POSITION_EPSILON_SQ ||
       Math.abs(yawError) > REFEREE_YAW_EPSILON
@@ -1649,6 +1672,7 @@ export class Arena {
   /** A landed punch: the crowd jumps, the LED boards strobe and camera flashes go off. */
   react(strength: number): void {
     this.crowd.react(strength);
+    this.referee?.react(strength);
     this.bounce.hit(strength);
   }
 

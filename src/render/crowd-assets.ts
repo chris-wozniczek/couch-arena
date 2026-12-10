@@ -142,10 +142,12 @@ export function parseCrowdBinary(buffer: ArrayBuffer): CrowdArchetype[] {
   return out;
 }
 
+const CROWD_ASSET_VERSION = 2;
+
 /** Loads the compact rigged CC0 crowd archetypes (returns `null` if unavailable, e.g. in unit tests). */
 export async function loadCrowdAssets(base: string): Promise<CrowdArchetype[] | null> {
   try {
-    const res = await fetch(`${base}models/crowd.bin`);
+    const res = await fetch(`${base}models/crowd.bin?v=${CROWD_ASSET_VERSION}`);
     if (!res.ok) return null;
     return parseCrowdBinary(await res.arrayBuffer());
   } catch {

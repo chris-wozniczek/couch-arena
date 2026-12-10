@@ -7,6 +7,7 @@ import * as THREE from 'three/webgpu';
 import { Arena } from '../render/arena';
 import { Boxer, loadBoxerAssets } from '../render/boxer';
 import { loadCrowdAssets } from '../render/crowd-assets';
+import { loadRefereeAsset, Referee } from '../render/referee';
 import { AUTO_TIER, Engine, TIERS, type QualityTier } from '../render/engine';
 import { FirstPersonGloves } from '../render/fpGloves';
 import { setPhotoTier } from '../render/textures';
@@ -103,6 +104,7 @@ export class World {
     onProgress(0.35, 'Loading fighters');
     const loadingFighters = loadBoxerAssets(base, this.engine.info.tier);
     const loadingCrowd = loadCrowdAssets(base);
+    const loadingReferee = loadRefereeAsset(base);
     this.arena.loadEnvironment(this.engine.renderer);
     const crowdArchetypes = await loadingCrowd;
     if (crowdArchetypes?.length) {
@@ -114,6 +116,8 @@ export class World {
     this.arena.setTier(this.engine.info.tier);
     this.arena.crowd.bakeImpostors(this.engine.renderer, this.engine.info.tier);
     this.arena.bakeBounceLight(this.engine.renderer, this.engine.info.tier);
+    const refereeAsset = await loadingReferee;
+    if (refereeAsset) this.arena.setReferee(new Referee(refereeAsset));
     const assets = await loadingFighters;
     onProgress(0.75, 'Rigging');
     this.opponent = new Boxer(assets, { fighter: 0, gloveColor: 0xb3122a, trunkTint: 0xa91e37 });
