@@ -303,7 +303,7 @@ export class Crowd {
       }
       for (let a = 0; a < archetypes.length; a++) {
         const arch = archetypes[a]!;
-        const mat = this.archetypeMaterial(arch, false);
+        const mat = this.archetypeMaterial(arch, false, undefined, false, b === 0);
         this.materials.push(mat);
         const sides: Array<{ ranks: number[]; slots: number[][] }> = Array.from({ length: 4 }, () => ({
           ranks: [],
@@ -880,6 +880,7 @@ export class Crowd {
     bake: boolean,
     fixedPose?: RingsidePose,
     referee = false,
+    useFaceAtlas = true,
   ): THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial {
     const { pivots } = archetype;
     const iPos = attribute<'vec4'>('iPos', 'vec4');
@@ -928,7 +929,7 @@ export class Crowd {
       archetype.face.center[1] - archetype.face.size[1] * 0.48,
       rest.y,
     );
-    if (archetype.normalMap) {
+    if (useFaceAtlas && archetype.normalMap) {
       // Apply the photogrammetry normal map strictly on the head/neck where UV seams are preserved;
       // body vertices are welded by 3D position for compact LOD budgets and use smooth vertex normals.
       m.normalNode = normalMap(texture(archetype.normalMap, uv()), vec2(0.85, 0.85).mul(headMask));
@@ -948,7 +949,7 @@ export class Crowd {
     albedo = mix(albedo, accent, isPart(part, ACCENT));
     albedo = mix(albedo, referee ? accent : vec3(0.018, 0.02, 0.027), isPart(part, TIE));
 
-    if (archetype.diffuseMap) {
+    if (useFaceAtlas && archetype.diffuseMap) {
       // Photogrammetry diffuse atlas: sample real scanned faces (eyes, brows, nose, lips, beards,
       // ears, hair strands) strictly on the UV-seam-preserved head region, while keeping body
       // clothing and hands on the clean per-instance evening palette (no welded body UV sampling).

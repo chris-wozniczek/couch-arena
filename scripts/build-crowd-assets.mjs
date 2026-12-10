@@ -48,7 +48,7 @@ const ARCHETYPES = [
   { file: 'woman-in-casual-clothes.glb', height: 1.67, female: true, suit: false },
 ];
 
-const LOD_TARGETS = [1250, 520];
+const LOD_TARGETS = [1250, 535];
 const POS_SCALE = 4096;
 const FLOOR_Y = -0.76;
 
@@ -121,12 +121,18 @@ function computeLimbRig(x, ny, H, female) {
   const yf = ny / H;
   const ax = Math.abs(x);
 
-  // Arms: strictly outside torso width, between fingertips (~0.43 H) and shoulder (~0.83 H).
-  const baseTorsoHalf = female ? 0.165 : 0.192;
+  // Arms: strictly outside torso width, between fingertips (~0.43 H) and shoulder (~0.84 H).
+  // Below the armpit (yf <= 0.72), the entire arm cross-section gets rigid limbW = 1.0 so the
+  // inner and outer surfaces of the sleeve/forearm rotate together as one solid cylinder instead
+  // of shearing into dark wedges. Smooth shoulder blending is restricted to the deltoid cap.
+  const baseTorsoHalf = female ? 0.165 : 0.186;
   const armSideX = baseTorsoHalf + smoothstep(0.68, 0.81, yf) * 0.025;
   if (yf > 0.42 && yf < 0.84 && ax > armSideX) {
     const limbId = x >= 0 ? 1 : 2;
-    const limbW = smoothstep(armSideX, armSideX + 0.045, ax) * (1 - smoothstep(0.8, 0.84, yf));
+    const shoulderBlend = smoothstep(0.72, 0.78, yf);
+    const xRamp = smoothstep(armSideX, armSideX + 0.04, ax);
+    const topFade = 1 - smoothstep(0.8, 0.84, yf);
+    const limbW = (1 - shoulderBlend + shoulderBlend * xRamp) * topFade;
     const lowerW = limbW * (1 - smoothstep(0.59, 0.66, yf));
     return [limbId, limbW, lowerW];
   }
@@ -142,22 +148,22 @@ function computeLimbRig(x, ny, H, female) {
   return [0, 0, 0];
 }
 
-function weldVertices(verts, tris, H) {
-  // Preserve UV seams on the head/face (yf > 0.78) and keep hanging arm vertices separate from
-  // torso/hip vertices strictly below the armpit (yf < 0.70) so shoulder connections stay welded
-  // while Meshopt never collapses edges across the torso-to-hanging-arm gap.
+function weldVertices(verts, tris, H, preserveAllHeadSeams) {
+  // Preserve UV seams on the head/face (all head seams on LOD 0; front-face skin only on LOD 1
+  // so high-poly hair UV seams never starve mid-row arms of triangles) and keep hanging arm
+  // vertices separate from torso/hip vertices strictly below the armpit (yf < 0.72).
   const map = new Map();
   const outVerts = [];
   const remap = new Int32Array(verts.length);
   for (let i = 0; i < verts.length; i++) {
     const v = verts[i];
     const yf = (v.y - FLOOR_Y) / H;
-    const key =
-      yf > 0.78
-        ? `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${Math.round(v.u * 2048)},${Math.round(v.v * 2048)}`
-        : yf < 0.7
-          ? `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${v.limbId}`
-          : `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)}`;
+    const keepUvSeam = preserveAllHeadSeams && yf > 0.78;
+    const key = keepUvSeam
+      ? `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${Math.round(v.u * 2048)},${Math.round(v.v * 2048)}`
+      : yf < 0.72
+        ? `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${v.limbId}`
+        : `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)}`;
     let idx = map.get(key);
     if (idx === undefined) {
       idx = outVerts.length;
@@ -181,7 +187,7 @@ function weldVertices(verts, tris, H) {
     const hasArm = limbs.some((l) => l === 1 || l === 2);
     const hasNonArm = limbs.some((l) => l === 0 || l === 3 || l === 4);
     const avgYf = ((va.y + vb.y + vc.y) / 3 - FLOOR_Y) / H;
-    if (hasArm && hasNonArm && avgYf < 0.68) continue;
+    if (hasArm && hasNonArm && avgYf < 0.71) continue;
     outTris.push(a, b, c);
   }
   return { verts: outVerts, tris: outTris };
@@ -246,7 +252,7 @@ function triangleStretches(va, vb, vc, pivots) {
       Math.hypot(pa[0] - pc[0], pa[1] - pc[1], pa[2] - pc[2]),
     ];
     for (let e = 0; e < 3; e++) {
-      if (poseEdges[e] > restEdges[e] * 1.85 && poseEdges[e] - restEdges[e] > 0.055) return true;
+      if (poseEdges[e] > restEdges[e] * 1.65 && poseEdges[e] - restEdges[e] > 0.045) return true;
     }
   }
   return false;
@@ -256,23 +262,29 @@ function simplifyMesh(verts, tris, targetTris, H, headBoost, lodIdx, pivots) {
   // Prioritize facial/head geometry during simplification by inflating head coordinates around the
   // head center in the temporary position array passed to Meshopt; real positions stay untouched.
   const headCenterY = FLOOR_Y + H * 0.91;
+  const armBoost = lodIdx === 1 ? 1.25 : 1.15;
   const posArr = new Float32Array(verts.length * 3);
-  const attrArr = new Float32Array(verts.length * 4);
+  const attrArr = new Float32Array(verts.length * 5);
   for (let i = 0; i < verts.length; i++) {
     const v = verts[i];
     const yf = (v.y - FLOOR_Y) / H;
     const boost = 1 + smoothstep(0.82, 0.87, yf) * (headBoost - 1);
-    posArr[i * 3] = v.x * boost;
-    posArr[i * 3 + 1] = headCenterY + (v.y - headCenterY) * boost;
-    posArr[i * 3 + 2] = v.z * boost;
-    attrArr[i * 4] = v.u;
-    attrArr[i * 4 + 1] = v.v;
-    attrArr[i * 4 + 2] = v.limbW;
-    attrArr[i * 4 + 3] = v.part * 0.12;
+    const isArm = v.limbId === 1 || v.limbId === 2;
+    const s = isArm ? armBoost : boost;
+    const cy = isArm ? pivots[3] : headCenterY;
+    posArr[i * 3] = v.x * s;
+    posArr[i * 3 + 1] = cy + (v.y - cy) * s;
+    posArr[i * 3 + 2] = v.z * s;
+    attrArr[i * 5] = v.u;
+    attrArr[i * 5 + 1] = v.v;
+    attrArr[i * 5 + 2] = v.limbW;
+    attrArr[i * 5 + 3] = v.lowerW;
+    attrArr[i * 5 + 4] = v.part * 0.12;
   }
   const idxArr = new Uint32Array(tris);
   const uvW = lodIdx === 0 ? 0.35 : 0.15;
   const limbAttrW = 2.5;
+  const lowerAttrW = 2.2;
   const partAttrW = lodIdx === 0 ? 0.8 : 0.4;
   const maxErr = lodIdx === 0 ? 0.35 : 0.6;
   const [simplified] = MeshoptSimplifier.simplifyWithAttributes(
@@ -280,8 +292,8 @@ function simplifyMesh(verts, tris, targetTris, H, headBoost, lodIdx, pivots) {
     posArr,
     3,
     attrArr,
-    4,
-    [uvW, uvW, limbAttrW, partAttrW],
+    5,
+    [uvW, uvW, limbAttrW, lowerAttrW, partAttrW],
     null,
     targetTris * 3,
     maxErr,
@@ -306,7 +318,7 @@ function simplifyMesh(verts, tris, targetTris, H, headBoost, lodIdx, pivots) {
     const wSpan = Math.max(va.limbW, vb.limbW, vc.limbW) - Math.min(va.limbW, vb.limbW, vc.limbW);
     if (
       hasArm &&
-      ((hasNonArm && avgYf < 0.68) || (wSpan > 0.55 && avgYf < 0.72) || triangleStretches(va, vb, vc, pivots))
+      ((hasNonArm && avgYf < 0.71) || (wSpan > 0.55 && avgYf < 0.74) || triangleStretches(va, vb, vc, pivots))
     ) {
       continue;
     }
@@ -540,12 +552,12 @@ for (let archIdx = 0; archIdx < ARCHETYPES.length; archIdx++) {
   for (let i = 0; i < idxAttr.getCount(); i++) {
     tris.push(idxAttr.getScalar(i));
   }
-  const welded = weldVertices(verts, tris, H);
   const actualCounts = [];
 
   for (let l = 0; l < LOD_TARGETS.length; l++) {
+    const welded = weldVertices(verts, tris, H, l === 0);
     const targetTris = LOD_TARGETS[l];
-    const headBoost = l === 0 ? 2.4 : 1.7;
+    const headBoost = l === 0 ? 2.2 : 1.45;
     const lod = simplifyMesh(welded.verts, welded.tris, targetTris, H, headBoost, l, pivots);
     actualCounts.push(lod.idx.length / 3);
     const vCount = lod.verts.length;
