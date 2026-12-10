@@ -60,7 +60,7 @@ const STANDS: Stands = {
   seat: (r) => -PLATFORM_H + 0.45 + r * 0.42,
   blocksSlot: (x, _y, z) =>
     (x < -5.8 && x > -11.6 && Math.abs(z) < 2.35) || (x < -5.8 && x > -8.6 && Math.abs(z) < 5.75),
-  extraSlots: 40,
+  extraSlots: 90,
 };
 
 interface FighterPortrait {
