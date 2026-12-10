@@ -357,7 +357,7 @@ export class App {
       const ok = await new Promise<boolean>((resolve) =>
         this.setupCamera(
           () => resolve(true),
-          needCal || !this.cam,
+          needCal,
           () => resolve(false),
           true,
         ),
