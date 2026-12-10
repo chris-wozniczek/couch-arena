@@ -472,6 +472,7 @@ export class Boxer {
     });
     const strandTone = mx_noise_float(positionGeometry.mul(160)).mul(0.24).add(0.82);
     m.colorNode = materialColor.rgb.mul(vec3(0.24, 0.2, 0.17)).mul(strandTone);
+    if (src.map) m.opacityNode = texture(src.map).a;
     return m;
   }
 
