@@ -921,7 +921,7 @@ export class Crowd {
       m.colorNode = vec4(shade.clamp(0, 1), shirt, skin, 1);
       return m;
     }
-    const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.78 });
+    const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.78, side: THREE.DoubleSide });
     const rest = attribute<'vec3'>('position', 'vec3');
     const headMask = smoothstep(
       archetype.face.center[1] - archetype.face.size[1] * 0.62,

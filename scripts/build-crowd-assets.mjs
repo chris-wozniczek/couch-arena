@@ -272,7 +272,7 @@ function simplifyMesh(verts, tris, targetTris, H, headBoost, lodIdx, pivots) {
   }
   const idxArr = new Uint32Array(tris);
   const uvW = lodIdx === 0 ? 0.35 : 0.15;
-  const limbAttrW = lodIdx === 0 ? 2.0 : 1.3;
+  const limbAttrW = 2.5;
   const partAttrW = lodIdx === 0 ? 0.8 : 0.4;
   const maxErr = lodIdx === 0 ? 0.35 : 0.6;
   const [simplified] = MeshoptSimplifier.simplifyWithAttributes(
