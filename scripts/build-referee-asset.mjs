@@ -25,12 +25,17 @@ await MeshoptEncoder.ready;
 const INPUT = process.argv[2] ?? '/tmp/mint/realistic-human.glb';
 const OUTPUT = path.resolve(process.argv[3] ?? 'public/models/referee.glb');
 const TARGET_HEIGHT = 1.8;
-const TEX_SIZE = 1024;
+const TEX_SIZE = 2048;
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const smoothstep = (e0, e1, x) => {
   const t = clamp((x - e0) / (e1 - e0), 0, 1);
   return t * t * (3 - 2 * t);
+};
+/** Deterministic fast 2D hash in [0, 1] for subtle skin pores, stubble, and cloth weave. */
+const hash2 = (x, y) => {
+  const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+  return h - Math.floor(h);
 };
 
 // 17-bone humanoid hierarchy (world-space rest positions for 1.80 m figure, feet at y = 0, facing +Z).
@@ -62,11 +67,12 @@ function computeSkinWeights(x, y, _z) {
   const absX = Math.abs(x);
   const isLeft = x >= 0;
 
-  // Arm mask: smoothly separates arms from torso/hips based on lateral distance and height.
-  const armThresholdX = y > 1.32 ? 0.165 : y > 1.08 ? 0.18 : 0.21;
+  // Arm mask: placed in the measured 4-5.7 cm air gap between hips/waist and hanging arms/hands.
+  const armThresholdX = y > 1.24 ? 0.172 : y > 1.08 ? 0.193 : y > 0.96 ? 0.214 : 0.228;
+  const xHalfBand = y > 1.24 ? 0.024 : 0.008;
   const armMask =
-    smoothstep(armThresholdX - 0.025, armThresholdX + 0.03, absX) *
-    smoothstep(0.7, 0.78, y) *
+    smoothstep(armThresholdX - xHalfBand, armThresholdX + xHalfBand, absX) *
+    smoothstep(0.63, 0.68, y) *
     (1 - smoothstep(1.52, 1.58, y));
 
   if (armMask > 0.001) {
@@ -297,6 +303,11 @@ const ormRaw = await sharp(Buffer.from(ormTex.getImage()))
   .ensureAlpha()
   .raw()
   .toBuffer();
+const normRaw = await sharp(Buffer.from(normalTex.getImage()))
+  .resize(TEX_SIZE, TEX_SIZE)
+  .ensureAlpha()
+  .raw()
+  .toBuffer();
 
 for (let i = 0; i < TEX_SIZE * TEX_SIZE; i++) {
   const y = mapY[i];
@@ -304,6 +315,8 @@ for (let i = 0; i < TEX_SIZE * TEX_SIZE; i++) {
   const x = mapX[i];
   const z = mapZ[i];
   const p = i * 4;
+  const px = i % TEX_SIZE;
+  const py = (i - px) / TEX_SIZE;
   const r = diffRaw[p] / 255;
   const g = diffRaw[p + 1] / 255;
   const b = diffRaw[p + 2] / 255;
@@ -311,102 +324,180 @@ for (let i = 0; i < TEX_SIZE * TEX_SIZE; i++) {
   const sat = Math.max(r, g, b) - Math.min(r, g, b);
 
   const isHand = y < 0.99 && Math.abs(x) > 0.22;
-  const isSkinTone = r > b + 0.08 && r > g * 0.95 && sat > 0.09;
+  const isSkinTone = r > b + 0.06 && r > g * 0.94 && sat > 0.065;
+  const isHead = y > 1.51;
+  const isHair = isHead && !isSkinTone && (y > 1.66 || z < 0.02 || lum < 0.34);
 
   if (y >= 0.94 && y <= 1.53 && !isHand && !(y > 1.46 && isSkinTone)) {
-    // Shirt region: convert white/light fabric into crisp Undisputed powder-blue referee shirt.
-    if (lum > 0.42 && sat < 0.18) {
-      const shade = clamp(lum / 0.88, 0.35, 1.12);
-      // Base powder blue (#7ca2cc) tuned for bright overhead ring spotlights, preserving cloth folds.
-      let sr = 0.45 * shade;
-      let sg = 0.61 * shade;
-      let sb = 0.78 * shade;
+    // Shirt region: refined Undisputed steel chambray powder-blue dress shirt calibrated for bright overhead ring spots.
+    if (lum > 0.38 && sat < 0.2) {
+      const shade = clamp(lum / 0.88, 0.32, 1.08);
+      // Fine woven chambray/oxford cloth micro-texture.
+      const weave = (Math.sin(x * 780) * Math.sin(y * 780) * 0.5 + (hash2(px, py) - 0.5) * 0.6) * 0.028;
+      let sr = (0.31 + weave) * shade;
+      let sg = (0.45 + weave) * shade;
+      let sb = (0.62 + weave) * shade;
 
       // Subtle vertical button placket seam down center front.
-      if (z > 0.04 && Math.abs(x) < 0.016 && y < 1.47 && y > 0.96) {
-        const edge = smoothstep(0.011, 0.016, Math.abs(x));
-        const darken = 1 - edge * 0.14;
+      if (z > 0.04 && Math.abs(x) < 0.017 && y < 1.475 && y > 0.96) {
+        const edge = smoothstep(0.011, 0.017, Math.abs(x));
+        const darken = 1 - edge * 0.18;
         sr *= darken;
         sg *= darken;
         sb *= darken;
-        // Small pearl buttons every 7.5 cm.
-        const btnSpacing = 0.075;
+        // Pearl buttons with tiny drop shadow every 7.4 cm.
+        const btnSpacing = 0.074;
         const btnPhase = (((y - 1.0) % btnSpacing) + btnSpacing) % btnSpacing;
         const distBtn = Math.hypot(x, btnPhase - btnSpacing * 0.5);
-        if (distBtn < 0.0065) {
-          const btn = 1 - smoothstep(0.004, 0.0065, distBtn);
-          sr = sr * (1 - btn) + 0.92 * btn;
-          sg = sg * (1 - btn) + 0.94 * btn;
-          sb = sb * (1 - btn) + 0.97 * btn;
-        }
-      }
-
-      // Left-chest boxing commission shield patch (anatomical left = +X).
-      if (z > 0.05 && x > 0.052 && x < 0.118 && y > 1.255 && y < 1.33) {
-        const bx = (x - 0.085) / 0.032;
-        const by = (y - 1.292) / 0.036;
-        const shield = bx * bx + by * by * (by < 0 ? 1.15 : 0.85);
-        if (shield < 1.0) {
-          if (shield > 0.72) {
-            // Gold embroidered border.
-            sr = 0.82 * shade;
-            sg = 0.68 * shade;
-            sb = 0.28 * shade;
-          } else if (bx * bx + (by - 0.05) * (by - 0.05) < 0.18) {
-            // Gold center star/crest.
-            sr = 0.9 * shade;
-            sg = 0.78 * shade;
-            sb = 0.36 * shade;
+        if (distBtn < 0.0085) {
+          if (distBtn < 0.0062) {
+            const btn = 1 - smoothstep(0.0038, 0.0062, distBtn);
+            sr = sr * (1 - btn) + 0.86 * btn;
+            sg = sg * (1 - btn) + 0.89 * btn;
+            sb = sb * (1 - btn) + 0.93 * btn;
           } else {
-            // Deep navy commission shield background.
-            sr = 0.07 * shade;
-            sg = 0.11 * shade;
-            sb = 0.22 * shade;
+            sr *= 0.78;
+            sg *= 0.78;
+            sb *= 0.78;
           }
         }
       }
 
-      // Subtle waist tuck shadow right above the belt line.
-      const tuck = smoothstep(0.94, 0.99, y);
-      const tuckMul = 0.78 + 0.22 * tuck;
-      diffRaw[p] = Math.round(clamp(sr * tuckMul, 0, 1) * 255);
-      diffRaw[p + 1] = Math.round(clamp(sg * tuckMul, 0, 1) * 255);
-      diffRaw[p + 2] = Math.round(clamp(sb * tuckMul, 0, 1) * 255);
-      // Soft cotton fabric roughness (~0.84).
-      ormRaw[p + 1] = Math.round(clamp(ormRaw[p + 1] * 0.5 + 214 * 0.5, 180, 240));
+      // Tailored left-chest dress pocket outline behind the commission crest.
+      if (z > 0.05 && x > 0.042 && x < 0.128 && y > 1.225 && y < 1.345) {
+        const nearEdge =
+          Math.abs(x - 0.042) < 0.0035 ||
+          Math.abs(x - 0.128) < 0.0035 ||
+          Math.abs(y - 1.225) < 0.0035 ||
+          Math.abs(y - 1.345) < 0.0045;
+        if (nearEdge) {
+          sr *= 0.82;
+          sg *= 0.82;
+          sb *= 0.82;
+        }
+      }
+
+      // Left-chest boxing commission shield patch (anatomical left = +X).
+      if (z > 0.05 && x > 0.052 && x < 0.118 && y > 1.252 && y < 1.33) {
+        const bx = (x - 0.085) / 0.031;
+        const by = (y - 1.291) / 0.036;
+        const shield = bx * bx + by * by * (by < 0 ? 1.18 : 0.84);
+        if (shield < 1.0) {
+          if (shield > 0.72) {
+            // Gold embroidered border.
+            sr = 0.78 * shade;
+            sg = 0.63 * shade;
+            sb = 0.24 * shade;
+          } else if (bx * bx + (by - 0.05) * (by - 0.05) < 0.18) {
+            // Gold center crest.
+            sr = 0.86 * shade;
+            sg = 0.72 * shade;
+            sb = 0.3 * shade;
+          } else {
+            // Deep navy commission shield background.
+            sr = 0.05 * shade;
+            sg = 0.085 * shade;
+            sb = 0.18 * shade;
+          }
+        }
+      }
+
+      // Subtle collar shadow, armpit crease AO, and waist tuck shadow above the belt.
+      const tuck = smoothstep(0.94, 1.0, y);
+      const collarShadow = 1 - (1 - smoothstep(1.45, 1.495, y)) * 0.16 * smoothstep(1.43, 1.46, y);
+      const pitAO =
+        1 -
+        smoothstep(0.12, 0.17, Math.abs(x)) * (1 - smoothstep(1.26, 1.36, Math.abs(y - 1.33) + 1.26)) * 0.18;
+      const mul = (0.74 + 0.26 * tuck) * collarShadow * pitAO;
+      diffRaw[p] = Math.round(clamp(sr * mul, 0, 1) * 255);
+      diffRaw[p + 1] = Math.round(clamp(sg * mul, 0, 1) * 255);
+      diffRaw[p + 2] = Math.round(clamp(sb * mul, 0, 1) * 255);
+      // Crisp cotton fabric roughness (~0.86) and subtle woven normal perturbation.
+      ormRaw[p] = Math.round(clamp(ormRaw[p] * mul, 120, 255));
+      ormRaw[p + 1] = Math.round(clamp(ormRaw[p + 1] * 0.4 + 220 * 0.6, 195, 244));
+      const wn = Math.round(Math.sin(x * 780) * 5 + Math.cos(y * 780) * 5);
+      normRaw[p] = clamp(normRaw[p] + wn, 0, 255);
+      normRaw[p + 1] = clamp(normRaw[p + 1] - wn, 0, 255);
     }
   } else if (y >= 0.085 && y < 0.96 && !isHand) {
-    // Tailored dark charcoal/black referee slacks.
-    const shade = clamp(lum / 0.32, 0.45, 1.35);
-    diffRaw[p] = Math.round(clamp(0.085 * shade, 0, 1) * 255);
-    diffRaw[p + 1] = Math.round(clamp(0.092 * shade, 0, 1) * 255);
-    diffRaw[p + 2] = Math.round(clamp(0.11 * shade, 0, 1) * 255);
-    ormRaw[p + 1] = Math.round(clamp(215, 190, 235));
+    // Tailored deep charcoal/obsidian referee slacks with subtle twill texture.
+    const shade = clamp(lum / 0.32, 0.4, 1.25);
+    const twill = (hash2(px, py) - 0.5) * 0.012;
+    diffRaw[p] = Math.round(clamp(0.068 * shade + twill, 0, 1) * 255);
+    diffRaw[p + 1] = Math.round(clamp(0.072 * shade + twill, 0, 1) * 255);
+    diffRaw[p + 2] = Math.round(clamp(0.086 * shade + twill, 0, 1) * 255);
+    ormRaw[p + 1] = Math.round(clamp(224, 200, 242));
   } else if (y < 0.085) {
-    // Polished black referee boxing/dress shoes.
-    const shade = clamp(lum / 0.18, 0.5, 1.4);
-    diffRaw[p] = Math.round(clamp(0.055 * shade, 0, 1) * 255);
-    diffRaw[p + 1] = Math.round(clamp(0.058 * shade, 0, 1) * 255);
-    diffRaw[p + 2] = Math.round(clamp(0.068 * shade, 0, 1) * 255);
-    ormRaw[p + 1] = 115; // subtle leather sheen
-  } else if (isSkinTone || isHand || (y > 1.5 && lum > 0.35 && sat > 0.06)) {
-    // Slightly deepen & warm skin tone so face/hands don't blow out under strong overhead ring spots.
-    diffRaw[p] = Math.round(clamp(r * 0.84, 0, 1) * 255);
-    diffRaw[p + 1] = Math.round(clamp(g * 0.78, 0, 1) * 255);
-    diffRaw[p + 2] = Math.round(clamp(b * 0.74, 0, 1) * 255);
-    ormRaw[p + 1] = Math.round(clamp(ormRaw[p + 1] * 0.4 + 158 * 0.6, 130, 185));
+    // Polished black leather boxing-referee dress shoes.
+    const shade = clamp(lum / 0.18, 0.45, 1.35);
+    diffRaw[p] = Math.round(clamp(0.042 * shade, 0, 1) * 255);
+    diffRaw[p + 1] = Math.round(clamp(0.044 * shade, 0, 1) * 255);
+    diffRaw[p + 2] = Math.round(clamp(0.052 * shade, 0, 1) * 255);
+    ormRaw[p + 1] = 74; // polished leather specular sheen
+  } else if (isHair) {
+    // Natural dark espresso hair with subtle silver temple flecks and matte-natural roughness.
+    const strand = (hash2(Math.floor(px * 0.5), py) - 0.5) * 0.055;
+    const temple =
+      smoothstep(0.055, 0.078, Math.abs(x)) * smoothstep(1.62, 1.66, y) * (1 - smoothstep(1.69, 1.73, y));
+    const silver = temple * (hash2(px, py) > 0.72 ? 0.14 : 0);
+    diffRaw[p] = Math.round(clamp(r * 0.72 + strand + silver, 0.04, 0.45) * 255);
+    diffRaw[p + 1] = Math.round(clamp(g * 0.68 + strand + silver, 0.035, 0.42) * 255);
+    diffRaw[p + 2] = Math.round(clamp(b * 0.65 + strand + silver, 0.03, 0.4) * 255);
+    ormRaw[p + 1] = 222; // matte hair, never shiny clay
+  } else if (isSkinTone || isHand || (y > 1.5 && lum > 0.22)) {
+    // Calibrated rich warm athletic skin tone matching the MetaHuman boxers under overhead ring spotlights.
+    const pore = (hash2(px, py) - 0.5) * 0.032;
+    let sr = r * 0.61 + 0.025 + pore;
+    let sg = g * 0.52 + 0.012 + pore * 0.85;
+    let sb = b * 0.45 + 0.005 + pore * 0.7;
+    let rough = 144; // ~0.56 natural skin roughness
+
+    if (isHead && z > 0.02) {
+      // Anatomical facial depth: subtle eye-socket AO, brow contrast, lip tone, and refined 5-o'clock stubble.
+      const eyeDistL = Math.hypot((x - 0.033) / 0.022, (y - 1.652) / 0.014);
+      const eyeDistR = Math.hypot((x + 0.033) / 0.022, (y - 1.652) / 0.014);
+      const eyeDist = Math.min(eyeDistL, eyeDistR);
+      const socketAO = (1 - smoothstep(0.45, 1.35, eyeDist)) * 0.18;
+      // Darken upper lash line / iris center for crisp gaze readability under spotlights.
+      const pupil = (1 - smoothstep(0.18, 0.42, eyeDist)) * (lum < 0.52 ? 0.35 : 0.12);
+      // Subtle under-jaw & neck shadow.
+      const jawAO = (1 - smoothstep(1.535, 1.585, y)) * smoothstep(1.49, 1.535, y) * 0.16;
+      // Subtle 5-o'clock stubble along lower cheeks/jaw/chin.
+      const stubbleZone =
+        smoothstep(1.56, 1.585, y) *
+        (1 - smoothstep(1.615, 1.635, y)) *
+        (1 - smoothstep(0.05, 0.078, Math.abs(x))) *
+        smoothstep(0.03, 0.07, z);
+      const stubble = stubbleZone * (0.075 + hash2(px, py) * 0.065);
+      // Forehead & nose bridge subtle natural oil sheen (slightly lower roughness).
+      const tZone =
+        (1 - smoothstep(0.02, 0.055, Math.abs(x))) * smoothstep(1.625, 1.71, y) * smoothstep(0.05, 0.09, z);
+      rough = Math.round(142 - tZone * 24 - (1 - smoothstep(0.2, 0.55, eyeDist)) * 45);
+      const faceMul = 1 - socketAO - pupil - jawAO - stubble;
+      sr *= faceMul;
+      sg *= faceMul * (1 - stubble * 0.25);
+      sb *= faceMul * (1 - stubble * 0.35);
+    }
+
+    diffRaw[p] = Math.round(clamp(sr, 0, 1) * 255);
+    diffRaw[p + 1] = Math.round(clamp(sg, 0, 1) * 255);
+    diffRaw[p + 2] = Math.round(clamp(sb, 0, 1) * 255);
+    ormRaw[p + 1] = clamp(Math.round(ormRaw[p + 1] * 0.3 + rough * 0.7), 92, 178);
+    // Subtle micro-pore normal bump on face/hands.
+    const pn = Math.round((hash2(px, py) - 0.5) * 9);
+    normRaw[p] = clamp(normRaw[p] + pn, 0, 255);
+    normRaw[p + 1] = clamp(normRaw[p + 1] - pn, 0, 255);
   }
 }
 
 const diffuseWebp = await sharp(diffRaw, { raw: { width: TEX_SIZE, height: TEX_SIZE, channels: 4 } })
-  .webp({ quality: 88 })
-  .toBuffer();
-const ormWebp = await sharp(ormRaw, { raw: { width: TEX_SIZE, height: TEX_SIZE, channels: 4 } })
   .webp({ quality: 86 })
   .toBuffer();
-const normalWebp = await sharp(Buffer.from(normalTex.getImage()))
-  .resize(TEX_SIZE, TEX_SIZE)
-  .webp({ quality: 90 })
+const ormWebp = await sharp(ormRaw, { raw: { width: TEX_SIZE, height: TEX_SIZE, channels: 4 } })
+  .webp({ quality: 84 })
+  .toBuffer();
+const normalWebp = await sharp(normRaw, { raw: { width: TEX_SIZE, height: TEX_SIZE, channels: 4 } })
+  .webp({ quality: 86 })
   .toBuffer();
 
 doc.createExtension(EXTTextureWebP).setRequired(true);
@@ -414,30 +505,30 @@ diffuseTex.setImage(new Uint8Array(diffuseWebp)).setMimeType('image/webp');
 ormTex.setImage(new Uint8Array(ormWebp)).setMimeType('image/webp');
 normalTex.setImage(new Uint8Array(normalWebp)).setMimeType('image/webp');
 
-// 4. Add sculpted 3D referee accessories (collar, bow tie, belt + silver buckle, wristwatch).
+// 4. Add sculpted 3D referee accessories (collar + pointed flaps, bow tie, belt + silver buckle, chronograph watch).
 const collarMat = doc
   .createMaterial('RefCollar')
-  .setBaseColorFactor([0.41, 0.57, 0.74, 1])
-  .setRoughnessFactor(0.84)
+  .setBaseColorFactor([0.29, 0.43, 0.59, 1])
+  .setRoughnessFactor(0.86)
   .setMetallicFactor(0);
 const bowtieMat = doc
   .createMaterial('RefBowtie')
-  .setBaseColorFactor([0.035, 0.038, 0.048, 1])
-  .setRoughnessFactor(0.36)
-  .setMetallicFactor(0.05);
+  .setBaseColorFactor([0.028, 0.03, 0.038, 1])
+  .setRoughnessFactor(0.32)
+  .setMetallicFactor(0.06);
 const leatherMat = doc
   .createMaterial('RefLeather')
-  .setBaseColorFactor([0.045, 0.045, 0.052, 1])
-  .setRoughnessFactor(0.34)
+  .setBaseColorFactor([0.038, 0.038, 0.045, 1])
+  .setRoughnessFactor(0.32)
   .setMetallicFactor(0.05);
 const buckleMat = doc
   .createMaterial('RefBuckle')
   .setBaseColorFactor([0.78, 0.8, 0.84, 1])
-  .setRoughnessFactor(0.24)
-  .setMetallicFactor(0.88);
+  .setRoughnessFactor(0.22)
+  .setMetallicFactor(0.9);
 
-// 4a. Folded dress shirt collar band around base of neck.
-const collarGeo = new THREE.CylinderGeometry(0.072, 0.082, 0.044, 20, 1, false);
+// 4a. Folded dress shirt collar band + left/right pointed collar flaps framing the bow tie.
+const collarGeo = new THREE.CylinderGeometry(0.072, 0.083, 0.044, 24, 1, false);
 collarGeo.scale(1.02, 1, 1.12);
 collarGeo.translate(0, 1.498, 0.008);
 baseMesh.addPrimitive(
@@ -446,6 +537,23 @@ baseMesh.addPrimitive(
     [BONE.neck, 0.45],
   ]),
 );
+for (const side of [-1, 1]) {
+  const flapShape = new THREE.Shape();
+  flapShape.moveTo(0, 0.022);
+  flapShape.lineTo(side * 0.052, 0.016);
+  flapShape.lineTo(side * 0.044, -0.024);
+  flapShape.lineTo(side * 0.008, -0.014);
+  flapShape.closePath();
+  const flapGeo = new THREE.ExtrudeGeometry(flapShape, { depth: 0.004, bevelEnabled: false });
+  flapGeo.rotateY(side * -0.34);
+  flapGeo.translate(side * 0.012, 1.486, 0.07);
+  baseMesh.addPrimitive(
+    buildAccessoryPrimitive(doc, buffer, flapGeo, collarMat, [
+      [BONE.chest, 0.6],
+      [BONE.neck, 0.4],
+    ]),
+  );
+}
 
 // 4b. Sculpted 3D black silk bow tie (left/right wings + center knot) snug at front of collar.
 const wingShape = new THREE.Shape();
