@@ -102,6 +102,80 @@ describe('arena crowd', () => {
       expect(a.lods[0].getAttribute('uv').count).toBe(a.lods[0].getAttribute('position').count);
       expect(a.lods[0].index!.count / 3).toBeLessThanOrEqual(1400);
       expect(a.lods[1].index!.count / 3).toBeLessThanOrEqual(550);
+      // Verify cheering & clapping poses never stretch arm-to-torso shard triangles on any LOD.
+      const deform = (
+        x: number,
+        y: number,
+        z: number,
+        id: number,
+        limbW: number,
+        lowerW: number,
+        arm: number,
+        elbow: number,
+        spread: number,
+      ): [number, number, number] => {
+        const px = x;
+        let py = y,
+          pz = z;
+        if (id !== 1 && id !== 2) return [px, py, pz];
+        const side = id === 1 ? 1 : -1;
+        const bend = elbow * lowerW;
+        const dy = py - a.pivots.elbowY;
+        const cb = Math.cos(bend),
+          sb = Math.sin(bend);
+        py = dy * cb + pz * sb + a.pivots.elbowY;
+        pz = pz * cb - dy * sb;
+        const swing = arm * limbW;
+        const abd = spread * limbW;
+        const rx = side * a.pivots.shoulderX,
+          ry = a.pivots.shoulderY;
+        const dx = px - rx,
+          dy2 = py - ry;
+        const cz = Math.cos(abd),
+          sz = Math.sin(abd);
+        const tx = dx * cz - dy2 * sz * side;
+        const ty = dy2 * cz + dx * sz * side;
+        const cx = Math.cos(swing),
+          sx = Math.sin(swing);
+        return [tx + rx, ty * cx + pz * sx + ry, pz * cx - ty * sx];
+      };
+      for (const lod of a.lods) {
+        const pos = lod.getAttribute('position');
+        const rig = lod.getAttribute('rig');
+        const idx = lod.index!;
+        let shards = 0;
+        for (let t = 0; t < idx.count; t += 3) {
+          const i0 = idx.getX(t),
+            i1 = idx.getX(t + 1),
+            i2 = idx.getX(t + 2);
+          const v0 = [pos.getX(i0), pos.getY(i0), pos.getZ(i0)] as const;
+          const v1 = [pos.getX(i1), pos.getY(i1), pos.getZ(i1)] as const;
+          const v2 = [pos.getX(i2), pos.getY(i2), pos.getZ(i2)] as const;
+          const restEdges = [
+            Math.hypot(v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]),
+            Math.hypot(v2[0] - v1[0], v2[1] - v1[1], v2[2] - v1[2]),
+            Math.hypot(v0[0] - v2[0], v0[1] - v2[1], v0[2] - v2[2]),
+          ] as const;
+          for (const [arm, elbow, spread] of [
+            [1.95, 0.45, 0.28],
+            [0.68, 1.38, -0.14],
+          ] as const) {
+            const p0 = deform(...v0, rig.getY(i0), rig.getZ(i0), rig.getW(i0), arm, elbow, spread);
+            const p1 = deform(...v1, rig.getY(i1), rig.getZ(i1), rig.getW(i1), arm, elbow, spread);
+            const p2 = deform(...v2, rig.getY(i2), rig.getZ(i2), rig.getW(i2), arm, elbow, spread);
+            const poseEdges = [
+              Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]),
+              Math.hypot(p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]),
+              Math.hypot(p0[0] - p2[0], p0[1] - p2[1], p0[2] - p2[2]),
+            ] as const;
+            if (poseEdges.some((pe, e) => pe > restEdges[e]! * 1.9 && pe - restEdges[e]! > 0.06)) {
+              shards++;
+              break;
+            }
+          }
+        }
+        expect(shards).toBe(0);
+      }
     }
     const crowd = new Crowd(new THREE.Group(), stands, new THREE.UniformNode(0.3) as never);
     crowd.useArchetypes(archetypes);

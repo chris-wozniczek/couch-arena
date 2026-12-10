@@ -143,9 +143,9 @@ function computeLimbRig(x, ny, H, female) {
 }
 
 function weldVertices(verts, tris, H) {
-  // Preserve UV seams on the head/face (yf > 0.80) so simplification without 'Permissive' never
-  // collapses across facial UV islands; weld body vertices by 3D position so torso/limbs reach
-  // compact LOD budgets cleanly.
+  // Preserve UV seams on the head/face (yf > 0.78) and keep hanging arm vertices separate from
+  // torso/hip vertices strictly below the armpit (yf < 0.70) so shoulder connections stay welded
+  // while Meshopt never collapses edges across the torso-to-hanging-arm gap.
   const map = new Map();
   const outVerts = [];
   const remap = new Int32Array(verts.length);
@@ -155,7 +155,9 @@ function weldVertices(verts, tris, H) {
     const key =
       yf > 0.78
         ? `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${Math.round(v.u * 2048)},${Math.round(v.v * 2048)}`
-        : `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)}`;
+        : yf < 0.7
+          ? `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${v.limbId}`
+          : `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)}`;
     let idx = map.get(key);
     if (idx === undefined) {
       idx = outVerts.length;
@@ -169,17 +171,93 @@ function weldVertices(verts, tris, H) {
     const a = remap[tris[i]];
     const b = remap[tris[i + 1]];
     const c = remap[tris[i + 2]];
-    if (a !== b && b !== c && a !== c) outTris.push(a, b, c);
+    if (a === b || b === c || a === c) continue;
+    // Cut fused photogrammetry bridge triangles between hanging arms and torso/hips strictly below
+    // the armpit (avgYf < 0.68) so male and female shoulder joints remain attached.
+    const va = outVerts[a],
+      vb = outVerts[b],
+      vc = outVerts[c];
+    const limbs = [va.limbId, vb.limbId, vc.limbId];
+    const hasArm = limbs.some((l) => l === 1 || l === 2);
+    const hasNonArm = limbs.some((l) => l === 0 || l === 3 || l === 4);
+    const avgYf = ((va.y + vb.y + vc.y) / 3 - FLOOR_Y) / H;
+    if (hasArm && hasNonArm && avgYf < 0.68) continue;
+    outTris.push(a, b, c);
   }
   return { verts: outVerts, tris: outTris };
 }
 
-function simplifyMesh(verts, tris, targetTris, H, headBoost, lodIdx) {
+function deformPoseVertex(v, pivots, arm, elbow, spread) {
+  let px = v.x,
+    py = v.y,
+    pz = v.z;
+  const id = v.limbId;
+  if (id !== 1 && id !== 2) return [px, py, pz];
+  const side = id === 1 ? 1 : -1;
+  // Exact rotX / rotZ formulas from src/render/crowd.ts archetypeRig.
+  const bend = elbow * v.lowerW;
+  const jy = pivots[3];
+  {
+    const dy = py - jy;
+    const c = Math.cos(bend),
+      s = Math.sin(bend);
+    const ny = dy * c + pz * s;
+    const nz = pz * c - dy * s;
+    py = ny + jy;
+    pz = nz;
+  }
+  const swing = arm * v.limbW;
+  const abd = spread * v.limbW;
+  const rx = side * pivots[0],
+    ry = pivots[1];
+  {
+    const dx = px - rx,
+      dy = py - ry;
+    const cz = Math.cos(abd),
+      sz = Math.sin(abd);
+    const tx = dx * cz - dy * sz * side;
+    const ty = dy * cz + dx * sz * side;
+    const cx = Math.cos(swing),
+      sx = Math.sin(swing);
+    px = tx + rx;
+    py = ty * cx + pz * sx + ry;
+    pz = pz * cx - ty * sx;
+  }
+  return [px, py, pz];
+}
+
+function triangleStretches(va, vb, vc, pivots) {
+  const restEdges = [
+    Math.hypot(vb.x - va.x, vb.y - va.y, vb.z - va.z),
+    Math.hypot(vc.x - vb.x, vc.y - vb.y, vc.z - vb.z),
+    Math.hypot(va.x - vc.x, va.y - vc.y, va.z - vc.z),
+  ];
+  // Track each edge individually across both max cheering and clapping/idle elbow bend.
+  for (const [arm, elbow, spread] of [
+    [1.95, 0.45, 0.28],
+    [0.68, 1.38, -0.14],
+  ]) {
+    const pa = deformPoseVertex(va, pivots, arm, elbow, spread);
+    const pb = deformPoseVertex(vb, pivots, arm, elbow, spread);
+    const pc = deformPoseVertex(vc, pivots, arm, elbow, spread);
+    const poseEdges = [
+      Math.hypot(pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]),
+      Math.hypot(pc[0] - pb[0], pc[1] - pb[1], pc[2] - pb[2]),
+      Math.hypot(pa[0] - pc[0], pa[1] - pc[1], pa[2] - pc[2]),
+    ];
+    for (let e = 0; e < 3; e++) {
+      if (poseEdges[e] > restEdges[e] * 1.85 && poseEdges[e] - restEdges[e] > 0.055) return true;
+    }
+  }
+  return false;
+}
+
+function simplifyMesh(verts, tris, targetTris, H, headBoost, lodIdx, pivots) {
   // Prioritize facial/head geometry during simplification by inflating head coordinates around the
   // head center in the temporary position array passed to Meshopt; real positions stay untouched.
   const headCenterY = FLOOR_Y + H * 0.91;
   const posArr = new Float32Array(verts.length * 3);
-  const attrArr = new Float32Array(verts.length * 2);
+  const attrArr = new Float32Array(verts.length * 4);
   for (let i = 0; i < verts.length; i++) {
     const v = verts[i];
     const yf = (v.y - FLOOR_Y) / H;
@@ -187,19 +265,23 @@ function simplifyMesh(verts, tris, targetTris, H, headBoost, lodIdx) {
     posArr[i * 3] = v.x * boost;
     posArr[i * 3 + 1] = headCenterY + (v.y - headCenterY) * boost;
     posArr[i * 3 + 2] = v.z * boost;
-    attrArr[i * 2] = v.u;
-    attrArr[i * 2 + 1] = v.v;
+    attrArr[i * 4] = v.u;
+    attrArr[i * 4 + 1] = v.v;
+    attrArr[i * 4 + 2] = v.limbW;
+    attrArr[i * 4 + 3] = v.part * 0.12;
   }
   const idxArr = new Uint32Array(tris);
   const uvW = lodIdx === 0 ? 0.35 : 0.15;
+  const limbAttrW = 2.5;
+  const partAttrW = lodIdx === 0 ? 0.8 : 0.4;
   const maxErr = lodIdx === 0 ? 0.35 : 0.6;
   const [simplified] = MeshoptSimplifier.simplifyWithAttributes(
     idxArr,
     posArr,
     3,
     attrArr,
-    2,
-    [uvW, uvW],
+    4,
+    [uvW, uvW, limbAttrW, partAttrW],
     null,
     targetTris * 3,
     maxErr,
@@ -216,15 +298,18 @@ function simplifyMesh(verts, tris, targetTris, H, headBoost, lodIdx) {
     const va = verts[ia],
       vb = verts[ib],
       vc = verts[ic];
-    // Drop fused photogrammetry bridge triangles between arm and torso/hip strictly below the
-    // armpit (avgYf < 0.67) so shoulder connections stay intact at every LOD while raising arms
-    // never stretches a "bat-wing" web from the waist/hip.
+    // Drop any residual arm-to-torso bridge or cheering/clapping stretch shard triangles.
     const limbs = [va.limbId, vb.limbId, vc.limbId];
     const hasArm = limbs.some((l) => l === 1 || l === 2);
     const hasNonArm = limbs.some((l) => l === 0 || l === 3 || l === 4);
     const avgYf = ((va.y + vb.y + vc.y) / 3 - FLOOR_Y) / H;
     const wSpan = Math.max(va.limbW, vb.limbW, vc.limbW) - Math.min(va.limbW, vb.limbW, vc.limbW);
-    if (hasArm && ((hasNonArm && avgYf < 0.67) || (wSpan > 0.72 && avgYf < 0.68))) continue;
+    if (
+      hasArm &&
+      ((hasNonArm && avgYf < 0.68) || (wSpan > 0.55 && avgYf < 0.72) || triangleStretches(va, vb, vc, pivots))
+    ) {
+      continue;
+    }
 
     for (const old of [ia, ib, ic]) {
       let nv = remap[old];
@@ -461,7 +546,7 @@ for (let archIdx = 0; archIdx < ARCHETYPES.length; archIdx++) {
   for (let l = 0; l < LOD_TARGETS.length; l++) {
     const targetTris = LOD_TARGETS[l];
     const headBoost = l === 0 ? 2.4 : 1.7;
-    const lod = simplifyMesh(welded.verts, welded.tris, targetTris, H, headBoost, l);
+    const lod = simplifyMesh(welded.verts, welded.tris, targetTris, H, headBoost, l, pivots);
     actualCounts.push(lod.idx.length / 3);
     const vCount = lod.verts.length;
     const iCount = lod.idx.length;
