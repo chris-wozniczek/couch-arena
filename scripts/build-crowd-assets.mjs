@@ -153,7 +153,7 @@ function weldVertices(verts, tris, H) {
     const v = verts[i];
     const yf = (v.y - FLOOR_Y) / H;
     const key =
-      yf > 0.8
+      yf > 0.78
         ? `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)},${Math.round(v.u * 2048)},${Math.round(v.v * 2048)}`
         : `${Math.round(v.x * 1000)},${Math.round(v.y * 1000)},${Math.round(v.z * 1000)}`;
     let idx = map.get(key);

@@ -17,6 +17,7 @@ import {
   int,
   mix,
   normalLocal,
+  normalMap,
   normalWorld,
   positionWorld,
   sin,
@@ -892,7 +893,7 @@ export class Crowd {
         : this.pose(seed, react, this.clock, this.excitement);
     const part = attribute<'vec4'>('rig', 'vec4').x;
     if (bake) {
-      // Impostor masks: R lit shade (with photogrammetry face/cloth contrast), G shirt, B skin, A coverage.
+      // Impostor masks: R lit shade (with photogrammetry head/face contrast), G shirt, B skin, A coverage.
       const m = new THREE.MeshBasicNodeMaterial();
       m.positionNode = this.archetypeRig(pose, pivots, seed, iPos, iMeta);
       const key = normalWorld.dot(vec3(0.2, 0.82, 0.55).normalize()).max(0);
@@ -904,9 +905,16 @@ export class Crowd {
       const accentLift = isPart(part, ACCENT).mul(0.1).add(1);
       let shade = key.mul(0.72).add(rim).add(0.24).mul(eyeDark).mul(accentLift);
       if (archetype.diffuseMap) {
+        const restY = attribute<'vec3'>('position', 'vec3').y;
+        const headMask = smoothstep(
+          archetype.face.center[1] - archetype.face.size[1] * 0.62,
+          archetype.face.center[1] - archetype.face.size[1] * 0.48,
+          restY,
+        );
         const texRgb = texture(archetype.diffuseMap, uv()).rgb;
         const texLuma = texRgb.dot(vec3(0.299, 0.587, 0.114));
-        shade = shade.mul(texLuma.div(0.32).clamp(0.45, 1.35).mul(0.55).add(0.45));
+        const headDetail = mix(float(1), texLuma.div(0.32).clamp(0.45, 1.35).mul(0.55).add(0.45), headMask);
+        shade = shade.mul(headDetail);
       }
       const shirt = isPart(part, SHIRT).add(isPart(part, ACCENT).mul(0.45));
       const skin = isPart(part, SKIN);
@@ -914,9 +922,16 @@ export class Crowd {
       return m;
     }
     const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.78 });
+    const rest = attribute<'vec3'>('position', 'vec3');
+    const headMask = smoothstep(
+      archetype.face.center[1] - archetype.face.size[1] * 0.62,
+      archetype.face.center[1] - archetype.face.size[1] * 0.48,
+      rest.y,
+    );
     if (archetype.normalMap) {
-      m.normalMap = archetype.normalMap;
-      m.normalScale.set(0.85, 0.85);
+      // Apply the photogrammetry normal map strictly on the head/neck where UV seams are preserved;
+      // body vertices are welded by 3D position for compact LOD budgets and use smooth vertex normals.
+      m.normalNode = normalMap(texture(archetype.normalMap, uv()), vec2(0.85, 0.85).mul(headMask));
     }
     m.positionNode = this.archetypeRig(pose, pivots, seed, iPos, iMeta);
     const c = this.palette(seed);
@@ -934,14 +949,11 @@ export class Crowd {
     albedo = mix(albedo, referee ? accent : vec3(0.018, 0.02, 0.027), isPart(part, TIE));
 
     if (archetype.diffuseMap) {
-      // Photogrammetry diffuse atlas: keep real scanned faces (eyes, brows, nose, lips, beards,
-      // ears, hair strands) while applying subtle per-instance complexion/hair variation and rich
-      // evening wardrobe recoloring over real scanned cloth creases.
+      // Photogrammetry diffuse atlas: sample real scanned faces (eyes, brows, nose, lips, beards,
+      // ears, hair strands) strictly on the UV-seam-preserved head region, while keeping body
+      // clothing and hands on the clean per-instance evening palette (no welded body UV sampling).
       const texRgb = texture(archetype.diffuseMap, uv()).rgb;
       const texRich = texRgb.max(vec3(0.001)).pow(1.22);
-      const texLuma = texRgb.dot(vec3(0.299, 0.587, 0.114));
-      const clothDetail = mix(float(1), texLuma.div(0.32).clamp(0.42, 1.45), 0.62);
-      const clothCol = albedo.mul(clothDetail);
 
       const skinShift = c.skin.div(vec3(0.42, 0.29, 0.23)).clamp(0.48, 1.18);
       const photoSkin = texRich
@@ -951,13 +963,13 @@ export class Crowd {
       const hairShift = c.hair.div(vec3(0.14, 0.11, 0.09)).clamp(0.45, 1.85);
       const photoHair = mix(texRich, texRich.mul(hairShift), 0.45);
 
-      albedo = clothCol;
-      albedo = mix(albedo, photoSkin, isPart(part, SKIN).add(isPart(part, EYES)).clamp(0, 1));
-      albedo = mix(albedo, photoHair, isPart(part, HAIR));
+      const faceMask = isPart(part, SKIN).add(isPart(part, EYES)).clamp(0, 1).mul(headMask);
+      const hairMask = isPart(part, HAIR).mul(headMask);
+      albedo = mix(albedo, photoSkin, faceMask);
+      albedo = mix(albedo, photoHair, hairMask);
       this.shade(albedo.mul(0.75), m, seed);
       return m;
     }
-    const rest = attribute<'vec3'>('position', 'vec3');
     const qx = rest.x.sub(archetype.face.center[0]).div(archetype.face.size[0] * 0.5);
     const qy = rest.y.sub(archetype.face.center[1]).div(archetype.face.size[1] * 0.5);
     const qz = rest.z.sub(archetype.face.center[2]).div(archetype.face.size[2] * 0.5);
