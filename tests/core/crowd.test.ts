@@ -145,12 +145,17 @@ describe('arena crowd', () => {
         const idx = lod.index!;
         let shards = 0;
         let armTris = 0;
+        let headTris = 0;
         for (let t = 0; t < idx.count; t += 3) {
           const i0 = idx.getX(t),
             i1 = idx.getX(t + 1),
             i2 = idx.getX(t + 2);
           if ([rig.getY(i0), rig.getY(i1), rig.getY(i2)].some((id) => id === 1 || id === 2)) {
             armTris++;
+          }
+          const avgY = (pos.getY(i0) + pos.getY(i1) + pos.getY(i2)) / 3;
+          if (avgY > a.face.center[1] - a.face.size[1] * 0.6) {
+            headTris++;
           }
           const v0 = [pos.getX(i0), pos.getY(i0), pos.getZ(i0)] as const;
           const v1 = [pos.getX(i1), pos.getY(i1), pos.getZ(i1)] as const;
@@ -172,14 +177,15 @@ describe('arena crowd', () => {
               Math.hypot(p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]),
               Math.hypot(p0[0] - p2[0], p0[1] - p2[1], p0[2] - p2[2]),
             ] as const;
-            if (poseEdges.some((pe, e) => pe > restEdges[e]! * 1.7 && pe - restEdges[e]! > 0.05)) {
+            if (poseEdges.some((pe, e) => Math.abs(pe - restEdges[e]!) > 1e-3)) {
               shards++;
               break;
             }
           }
         }
         expect(shards).toBe(0);
-        expect(armTris).toBeGreaterThanOrEqual(lodIdx === 0 ? 150 : 60);
+        expect(armTris).toBeGreaterThanOrEqual(lodIdx === 0 ? 200 : 90);
+        expect(headTris).toBeGreaterThanOrEqual(lodIdx === 0 ? 300 : 140);
       }
     }
     const crowd = new Crowd(new THREE.Group(), stands, new THREE.UniformNode(0.3) as never);

@@ -303,7 +303,7 @@ export class Crowd {
       }
       for (let a = 0; a < archetypes.length; a++) {
         const arch = archetypes[a]!;
-        const mat = this.archetypeMaterial(arch, false, undefined, false, b === 0);
+        const mat = this.archetypeMaterial(arch, false);
         this.materials.push(mat);
         const sides: Array<{ ranks: number[]; slots: number[][] }> = Array.from({ length: 4 }, () => ({
           ranks: [],

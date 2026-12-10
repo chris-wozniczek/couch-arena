@@ -157,7 +157,7 @@ export function parseCrowdBinary(buffer: ArrayBuffer): CrowdArchetype[] {
   return out;
 }
 
-const CROWD_ASSET_VERSION = 5;
+const CROWD_ASSET_VERSION = 6;
 
 async function loadAtlasTexture(url: string, srgb: boolean): Promise<THREE.Texture | undefined> {
   try {
