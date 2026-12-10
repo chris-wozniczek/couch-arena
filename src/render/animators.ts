@@ -77,12 +77,13 @@ export function punchPath(
       lunge: (rear ? 0.13 : 0.07) * e,
     };
   }
-  if (type === 'hook') {
+  if (type === 'hook' || type === 'haymaker') {
+    const wide = type === 'haymaker';
     const e = smoothstep(0, 1, t);
     // Chamber: elbow up, fist level at the side of the face (compact, not a wide loop).
-    const R = reach * (target === 'head' ? 0.62 : 0.58);
-    const start = (62 * Math.PI) / 180;
-    const finish = (-10 * Math.PI) / 180;
+    const R = reach * (wide ? 0.82 : target === 'head' ? 0.62 : 0.58);
+    const start = ((wide ? 92 : 62) * Math.PI) / 180;
+    const finish = ((wide ? -24 : -10) * Math.PI) / 180;
     const phi = lerp(start, finish, smoothstep(0.2, 1, t));
     const arc = v(sx * R * Math.sin(phi), ty + 0.02, R * Math.cos(phi) + 0.05);
     const load = smoothstep(0, 0.3, t);
@@ -91,7 +92,7 @@ export function punchPath(
       wrist: w,
       pole: lerp3(g.pole, v(sx * 1, target === 'head' ? 0.35 : -0.2, -0.35), load),
       roll: lerp(GUARD_ROLL, 1.35, load),
-      twist: sx * (0.75 * smoothstep(0.1, 1, t) - 0.08 * (1 - t) * load),
+      twist: sx * ((wide ? 1.05 : 0.75) * smoothstep(0.1, 1, t) - 0.08 * (1 - t) * load),
       dip: target === 'body' ? 0.1 * load : 0.03 * load,
       lunge: 0.04 * e,
     };
@@ -116,6 +117,12 @@ export function punchPath(
 }
 
 const RETRACT_MS = 230;
+
+export function defenseAccent(elapsed: number, duration: number): number {
+  const attack = Math.min(62, duration * 0.32);
+  const release = Math.min(82, duration * 0.4);
+  return smoothstep(0, attack, elapsed) * (1 - smoothstep(duration - release, duration, elapsed));
+}
 
 export class AiAnimator {
   pose: BoxerPose;
@@ -161,19 +168,22 @@ export class AiAnimator {
         const u = clamp((now - a.start) / Math.max(1, total - AiAnimator.STRIKE_MS));
         const k = smoothstep(0, 1, u);
         const arm = arms[p.hand];
+        const looping = p.type === 'hook' || p.type === 'haymaker';
         const cock =
-          p.type === 'hook'
-            ? v(sx * 0.2, 0.07, 0.16)
-            : p.type === 'uppercut'
-              ? v(sx * 0.13, -0.08, 0.17)
-              : v(sx * 0.12, 0.1, 0.13);
+          p.type === 'haymaker'
+            ? v(sx * 0.38, 0.03, 0.1)
+            : p.type === 'hook'
+              ? v(sx * 0.2, 0.07, 0.16)
+              : p.type === 'uppercut'
+                ? v(sx * 0.13, -0.08, 0.17)
+                : v(sx * 0.12, 0.1, 0.13);
         arm.wrist = lerp3(arm.wrist, cock, k);
-        if (p.type === 'hook') arm.pole = lerp3(arm.pole, v(sx * 0.8, -0.2, -0.3), k);
+        if (looping) arm.pole = lerp3(arm.pole, v(sx * 0.8, -0.2, -0.3), k);
         const other = p.hand === 'left' ? 'right' : 'left';
         arms[other].wrist = lerp3(arms[other].wrist, CHIN_GUARD(other), k);
-        twist = -sx * (p.type === 'hook' ? 0.3 : 0.22) * k;
+        twist = -sx * (p.type === 'haymaker' ? 0.46 : looping ? 0.3 : 0.22) * k;
         duck = (p.type === 'uppercut' ? 0.07 : p.target === 'body' ? 0.05 : 0.015) * k;
-        lean = sx * (p.type === 'hook' ? 0.05 : 0.02) * k;
+        lean = sx * (looping ? 0.05 : 0.02) * k;
       } else {
         this.strikeStart = tStrike;
         this.strike = p;
@@ -199,22 +209,26 @@ export class AiAnimator {
     } else this.strike = null;
 
     if (a.kind === 'defend') {
-      const k =
-        smoothstep(0, 1, clamp((now - a.start) / 110)) *
-        (1 - smoothstep(0, 1, clamp((now - (a.end - 140)) / 140)));
+      const k = defenseAccent(now - a.start, a.end - a.start);
       if (a.defense === 'slipLeft' || a.defense === 'slipRight') {
         const s = a.defense === 'slipLeft' ? -1 : 1;
-        lean = 0.2 * s * k;
-        duck = 0.05 * k;
-        twist = 0.18 * s * k;
+        lean = 0.32 * s * k;
+        duck = 0.08 * k;
+        twist = 0.25 * s * k;
+        for (const h of ['left', 'right'] as const) arms[h].wrist = lerp3(arms[h].wrist, CHIN_GUARD(h), k);
       } else if (a.defense === 'duck') {
-        duck = 0.24 * k;
+        duck = 0.34 * k;
+        lunge = -0.055 * k;
         for (const h of ['left', 'right'] as const) arms[h].wrist = lerp3(arms[h].wrist, CHIN_GUARD(h), k);
       } else {
         for (const h of ['left', 'right'] as const) {
           const sx = h === 'left' ? -1 : 1;
           arms[h] = {
-            wrist: lerp3(arms[h].wrist, HIGH_GUARD(h), k),
+            wrist: lerp3(
+              arms[h].wrist,
+              a.defense === 'bodyGuard' ? v(sx * 0.12, -0.13, 0.24) : HIGH_GUARD(h),
+              k,
+            ),
             pole: lerp3(arms[h].pole, v(sx * 0.12, -1, 0.35), k),
             roll: lerp(arms[h].roll, 0.2, k),
           };
@@ -327,12 +341,15 @@ export function snapshotPose(s: PoseSnapshot, rigReach: number, playerReach = 0.
       roll: trackedRoll(clamp(Math.hypot(w.x, w.y, w.z) / rigReach), Math.abs(w.x) - 0.18),
     };
   };
+  const left = arm(0, 'left');
+  const right = arm(3, 'right');
+  const extension = Math.max(left.wrist.z, right.wrist.z) / rigReach;
   return {
-    left: arm(0, 'left'),
-    right: arm(3, 'right'),
+    left,
+    right,
     lean: clamp(s.h[0] * 0.22, -0.25, 0.25),
     duck: d.duck ? 0.22 : clamp(s.h[1] * 0.2, 0, 0.28),
-    twist: 0,
+    twist: clamp((right.wrist.z - left.wrist.z) * 1.8, -0.44, 0.44) * smoothstep(0.48, 0.95, extension),
     lunge: 0,
   };
 }

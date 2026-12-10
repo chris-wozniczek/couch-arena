@@ -44,4 +44,20 @@ describe('DefenseDetector', () => {
     const at = (ms: number): DefenseKind => k[Math.round(ms / (1000 / 30))]!;
     expect(at(600)).toBe('none');
   });
+  it('requires tucked visible elbows for body coverage', () => {
+    const detector = new DefenseDetector();
+    const b = runScript([], 1000)[10]!;
+    detector.update(b);
+    expect(detector.kind()).toBe('guard');
+    detector.update({ ...b, arms: { ...b.arms, left: { ...b.arms.left, elbowVisible: false } } });
+    expect(detector.kind()).toBe('highGuard');
+    const low = (a: typeof b.arms.left) => ({
+      ...a,
+      wristImg: { ...a.wristImg, y: b.img.nose.y + b.img.shoulderWidth },
+      elbowImg: { ...a.elbowImg, y: b.img.nose.y + 1.45 * b.img.shoulderWidth },
+    });
+    detector.reset();
+    detector.update({ ...b, arms: { left: low(b.arms.left), right: low(b.arms.right) } });
+    expect(detector.kind()).toBe('bodyGuard');
+  });
 });

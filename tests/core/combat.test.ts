@@ -34,6 +34,23 @@ describe('punch balance and body shots', () => {
   it('guard also absorbs most of a body shot', () => {
     expect(defenseOutcome('hook', 'body', 'guard')).toEqual({ result: 'blocked', mult: 0.35 });
   });
+  it('only blocks the target covered by the guard', () => {
+    expect(defenseOutcome('haymaker', 'head', 'highGuard')).toEqual({ result: 'blocked', mult: 0.12 });
+    expect(defenseOutcome('haymaker', 'body', 'bodyGuard')).toEqual({ result: 'blocked', mult: 0.35 });
+    expect(defenseOutcome('cross', 'body', 'highGuard').result).toBe('landed');
+    expect(defenseOutcome('jab', 'head', 'bodyGuard').result).toBe('landed');
+    expect(defenseOutcome('cross', 'body', 'slipRight').result).toBe('landed');
+  });
+  it('a haymaker costs more stamina and hits harder than a compact hook', () => {
+    const compare = (type: 'hook' | 'haymaker') => {
+      const a = new Fighter('a');
+      const p = punch(type, 1000);
+      const r = resolvePunch(a, new Fighter('d'), p, 'none', a.throwPunch(p), p.time);
+      return { stamina: a.stamina, damage: r.damage };
+    };
+    expect(compare('haymaker').stamina).toBeLessThan(compare('hook').stamina);
+    expect(compare('haymaker').damage).toBeGreaterThan(compare('hook').damage);
+  });
   it('power punches hit much harder than jabs', () => {
     const dmg = (t: PunchEvent['type']) =>
       resolvePunch(new Fighter('a'), new Fighter('d'), punch(t, 0), 'none', 1, 0).damage;

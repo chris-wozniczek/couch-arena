@@ -8,12 +8,14 @@ export const PUNCH_BASE_DAMAGE: Record<PunchType, number> = {
   jab: 2.5,
   cross: 7,
   hook: 11,
+  haymaker: 15,
   uppercut: 12,
 };
 export const PUNCH_STAMINA_COST: Record<PunchType, number> = {
   jab: 2.5,
   cross: 5,
   hook: 7.5,
+  haymaker: 12,
   uppercut: 8,
 };
 
@@ -46,7 +48,7 @@ export const emptyStats = (): FighterStats => ({
   damageDealt: 0,
   maxCombo: 0,
   knockdownsScored: 0,
-  byType: { jab: 0, cross: 0, hook: 0, uppercut: 0 },
+  byType: { jab: 0, cross: 0, hook: 0, haymaker: 0, uppercut: 0 },
   peakSpeed: 0,
 });
 
@@ -118,19 +120,26 @@ export function defenseOutcome(
   defense: DefenseKind,
 ): { result: HitResult; mult: number } {
   if (defense === 'duck') {
-    if (type === 'uppercut') return { result: 'landed', mult: 1.3 };
+    if (type === 'uppercut' && target === 'head') return { result: 'landed', mult: 1.3 };
     if (target === 'head') return { result: 'ducked', mult: 0 };
     return { result: 'landed', mult: 0.8 };
   }
   if (defense === 'slipLeft' || defense === 'slipRight') {
-    if (type === 'hook') return { result: 'landed', mult: 1.15 };
+    if (target === 'body') return { result: 'landed', mult: 1 };
+    if (type === 'hook' || type === 'haymaker') return { result: 'landed', mult: 1.15 };
     return { result: 'slipped', mult: 0 };
   }
-  if (defense === 'guard') {
-    if (target === 'head') return { result: 'blocked', mult: 0.12 };
+  if (target === 'head' && (defense === 'guard' || defense === 'highGuard'))
+    return { result: 'blocked', mult: 0.12 };
+  if (target === 'body' && (defense === 'guard' || defense === 'bodyGuard'))
     return { result: 'blocked', mult: 0.35 };
-  }
   return { result: 'landed', mult: 1 };
+}
+
+export function hitImpact(type: PunchType, damage: number, result: HitResult): number {
+  if (result === 'blocked') return clamp(0.24 + PUNCH_BASE_DAMAGE[type] / 28, 0, 0.85);
+  if (result !== 'landed') return 0;
+  return clamp(damage / (12 * DAMAGE_PACE), 0.2, 1);
 }
 
 /**
@@ -147,8 +156,7 @@ export function resolvePunch(
   damageScale = 1,
 ): Resolution {
   const stunned = now < defender.stunnedUntil;
-  const effDefense: DefenseKind = stunned && defense === 'guard' ? 'none' : defense;
-  const { result, mult } = defenseOutcome(punch.type, punch.target, effDefense);
+  const { result, mult } = defenseOutcome(punch.type, punch.target, defense);
   if (result === 'slipped' || result === 'ducked') {
     attacker.lastWhiffAt = now;
     attacker.combo = 0;
@@ -169,7 +177,7 @@ export function resolvePunch(
   const powerMult = 0.55 + 0.45 * power;
   const damage =
     PUNCH_BASE_DAMAGE[punch.type] *
-    mult *
+    (stunned && result === 'blocked' ? Math.min(0.58, mult * 1.5) : mult) *
     comboMult *
     powerMult *
     staminaFactor *
@@ -183,6 +191,6 @@ export function resolvePunch(
   if (result === 'landed' && punch.target === 'body')
     defender.stamina = clamp(defender.stamina - (damage / DAMAGE_PACE) * 1.6, 0, MAX_STAMINA);
   if (result === 'landed' && damage > 7 * DAMAGE_PACE) defender.stunnedUntil = now + 350;
-  const impact = clamp(damage / (12 * DAMAGE_PACE), result === 'blocked' ? 0.05 : 0.2, 1);
+  const impact = hitImpact(punch.type, damage, result);
   return { result, damage, combo: result === 'landed' ? attacker.combo : 0, counter, impact };
 }

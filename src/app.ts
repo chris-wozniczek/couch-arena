@@ -19,7 +19,7 @@ import { SingleMode } from './game/modes/single';
 import { World } from './game/world';
 import { api, backendAvailable, clientKey, convex, ensurePlayer, nickname, setNickname } from './net/backend';
 import { PeerLink } from './net/peer';
-import type { OpenCamera } from './tracking/camera';
+import { stopCamera, type OpenCamera } from './tracking/camera';
 import { DebugHud } from './ui/debug';
 import { h, toast } from './ui/dom';
 import { HighlightRecorder } from './ui/recorder';
@@ -148,12 +148,12 @@ export class App {
 
   async boot(): Promise<void> {
     const bar = h('div');
-    const label = h('div', { class: 'muted small' }, 'Loading arena…');
+    const label = h('div', { class: 'veil-status', role: 'status' }, 'Loading arena…');
     this.show({
       el: h(
         'div',
-        { class: 'screen' },
-        h('h1', { class: 'logo' }, 'COUCH', h('br'), h('span', {}, 'ARENA')),
+        { class: 'screen arena-veil' },
+        h('h1', { class: 'arena-wordmark' }, 'Couch Arena'),
         h('div', { class: 'loader' }, bar),
         label,
       ),
@@ -220,8 +220,12 @@ export class App {
   private async menu(silent = false): Promise<void> {
     this.link?.close();
     this.link = null;
+    this.show(null);
     this.pip.classList.add('hidden');
     this.hudRoot.classList.add('hidden');
+    stopCamera(this.cam);
+    this.cam = null;
+    this.input.video.srcObject = null;
     this.input.setPlayers(1);
     if (!this.input.synthetic) await this.input.useSynthetic(1);
     this.input.synthetic!.autoplay = true;
@@ -253,42 +257,47 @@ export class App {
       ),
     );
     inputSel.addEventListener('change', () => (this.inputKind = inputSel.value as InputKind));
+    const difficulty = { rookie: 'Easy', contender: 'Normal', champion: 'Hard', legend: 'Legend' };
     const diff = h(
       'select',
       { 'aria-label': 'Difficulty' },
-      ...Object.values(AI_PROFILES).map((p) =>
-        h('option', { value: p.id, selected: p.id === 'contender' }, p.name),
+      ...(Object.keys(AI_PROFILES) as (keyof typeof AI_PROFILES)[]).map((id) =>
+        h(
+          'option',
+          { value: id, selected: id === 'contender' },
+          `${difficulty[id]} · ${AI_PROFILES[id].name}`,
+        ),
       ),
     );
-    const card = (t: string, d: string, fn: () => void, cls = '', badge?: string) =>
+    const card = (t: string, d: string, fn: () => void) =>
       h(
         'button',
-        { class: `card ${cls}`, onclick: fn, 'data-testid': `menu-${t.toLowerCase().replace(/\s+/g, '-')}` },
-        badge ? h('div', { class: 'badge' }, badge) : null,
-        h('div', { class: 't' }, t),
-        h('div', { class: 'd' }, d),
+        {
+          class: t === 'Fight' ? 'fight-launch' : 'arena-pill',
+          onclick: fn,
+          title: d,
+          'data-testid': `menu-${t.toLowerCase().replace(/\s+/g, '-')}`,
+        },
+        t,
       );
     this.show({
       el: h(
         'div',
-        { class: 'screen' },
-        h('h1', { class: 'logo' }, 'COUCH ', h('span', {}, 'ARENA')),
-        h('div', { class: 'tagline' }, 'Webcam boxing · no controllers'),
+        { class: 'screen arena-menu' },
+        h('h1', { class: 'arena-wordmark' }, 'Couch Arena'),
+        h('p', { class: 'arena-deck' }, 'Step into the ring. Your webcam is all you need.'),
+        card(
+          'Fight',
+          'Three rounds against an AI boxer',
+          () => void this.single(AI_PROFILES[diff.value as keyof typeof AI_PROFILES], 'arcade'),
+        ),
         h(
           'div',
-          { class: 'menu' },
-          card(
-            'Fight',
-            'Three rounds vs an AI boxer. Jab, cross, hook, uppercut — slip, duck and guard for real.',
-            () => void this.single(AI_PROFILES[diff.value as keyof typeof AI_PROFILES], 'arcade'),
-            'primary',
-          ),
+          { class: 'arena-modes', role: 'group', 'aria-label': 'Other modes' },
           card(
             'Daily',
             `${daily.opponent.name}: ${daily.description}`,
             () => void this.single(daily.opponent, 'daily'),
-            '',
-            'Today',
           ),
           card(
             '2 Players',
@@ -317,17 +326,14 @@ export class App {
         ),
         h(
           'div',
-          { class: 'row small' },
-          h('span', { class: 'muted' }, 'Name'),
-          nick,
-          h('span', { class: 'muted' }, 'Opponent'),
-          diff,
-          h('span', { class: 'muted' }, 'Input'),
-          inputSel,
+          { class: 'arena-controls' },
+          h('label', {}, 'Name', nick),
+          h('label', {}, 'Opponent', diff),
+          h('label', {}, 'Input', inputSel),
         ),
         h(
           'div',
-          { class: 'muted small' },
+          { class: 'arena-keys' },
           'Keyboard: A jab · S cross · Q/W hooks · Z/X uppercuts · ←/→ slip · ↓ duck · R record · D debug · Esc menu',
         ),
       ),
@@ -351,8 +357,9 @@ export class App {
       const ok = await new Promise<boolean>((resolve) =>
         this.setupCamera(
           () => resolve(true),
-          needCal || !this.cam,
+          needCal,
           () => resolve(false),
+          true,
         ),
       );
       if (!ok) return false;
@@ -362,7 +369,12 @@ export class App {
     return true;
   }
 
-  private setupCamera(done: () => void, calibrate: boolean, cancel: () => void = () => this.toMenu()): void {
+  private setupCamera(
+    done: () => void,
+    calibrate: boolean,
+    cancel: () => void = () => this.toMenu(),
+    autoContinue = false,
+  ): void {
     this.hudRoot.classList.add('hidden');
     this.show(
       screens.cameraSetup(
@@ -371,6 +383,7 @@ export class App {
         (c) => (this.cam = c),
         () => (calibrate ? this.calibrate(0, done) : done()),
         cancel,
+        autoContinue,
       ),
     );
   }

@@ -4,8 +4,10 @@
  * visible) and the hit resolves after the glove travel time. AI punches resolve against the player's
  * tracked defense with a small defender-favoring grace window.
  */
+import { Vector3 } from 'three/webgpu';
 import { OpponentAI } from '../../core/ai';
 import type { AiProfile } from '../../core/ai';
+import { ArcadePunchPacing } from '../../core/arcadePunches';
 import { Fighter, resolvePunch } from '../../core/combat';
 import { Match } from '../../core/match';
 import type { MatchEvent } from '../../core/match';
@@ -13,10 +15,11 @@ import { DefenseHistory } from '../../core/netcode';
 import type { MatchSummary, ScoreMode } from '../../core/scoring';
 import type { DefenseKind, PunchEvent } from '../../core/types';
 import { AiAnimator } from '../../render/animators';
+import { RING_HALF } from '../../render/arena';
 import type { Clip } from '../../ui/recorder';
 import { FightHud } from '../../ui/hud';
 import type { GameContext, Mode } from '../context';
-import { boxerImpact, playerImpact, PUNCH_LABEL, RESULT_LABEL } from '../feel';
+import { boxerImpact, playerImpact, punchLabel, RESULT_LABEL } from '../feel';
 import type { FrameInfo } from '../world';
 
 const TRAVEL_MS = 90;
@@ -36,6 +39,7 @@ interface Pending {
   p: PunchEvent;
   sf: number;
   defense: DefenseKind;
+  damageScale: number;
   at: number;
 }
 
@@ -48,9 +52,13 @@ export class SingleMode implements Mode {
   private anim = new AiAnimator();
   private hud!: FightHud;
   private pending: Pending[] = [];
+  private readonly punchPacing = new ArcadePunchPacing();
   private history = new DefenseHistory();
   private unsub: (() => void) | null = null;
   private stepX = 0;
+  private ropePressure = 0;
+  private retreat = 0;
+  private lastHeavyHit = -Infinity;
   private guardHeldSince = 0;
   private finished = false;
   private stopped = false;
@@ -58,6 +66,7 @@ export class SingleMode implements Mode {
   private ticket: string | null = null;
   private lastDefense: DefenseKind = 'none';
   private demoCam = 0;
+  private readonly demoOpponent = new Vector3(0, 1.64, 0.65);
 
   constructor(
     private ctx: GameContext,
@@ -79,7 +88,17 @@ export class SingleMode implements Mode {
     world.cameraMode = this.demo ? 'corner' : 'firstPerson';
     world.gloves.visible = !this.demo;
     world.opponent.reset();
-    this.hud = new FightHud(this.ctx.hudRoot, [this.opts.playerName, this.opts.profile.name]);
+    const names: [string, string] = [this.opts.playerName, this.opts.profile.name];
+    this.hud = new FightHud(this.ctx.hudRoot, names, { broadcast: true });
+    if (!this.demo) {
+      world.setIntro(true);
+      const { rounds, roundMs } = this.match.cfg;
+      this.hud.showTape(
+        names,
+        `${rounds} rounds · ${roundMs / 1000} seconds each`,
+        this.opts.kind === 'daily' ? 'Daily opponent' : 'Arcade opponent',
+      );
+    }
     this.ai.reset(performance.now());
     this.unsub = input.onUpdate((i, u) => {
       if (i !== 0) return;
@@ -96,7 +115,7 @@ export class SingleMode implements Mode {
     });
     if (this.opts.ticket) void this.opts.ticket.then((t) => (this.ticket = t));
     this.ctx.sound.crowd(0.35);
-    this.hud.call(this.demo ? 'DEMO' : this.opts.profile.name.toUpperCase());
+    if (this.demo) this.hud.call('DEMO');
     if (!this.demo) this.ctx.sound.announce(`Tonight's opponent: ${this.opts.profile.name}!`, true);
   }
 
@@ -106,22 +125,29 @@ export class SingleMode implements Mode {
     const now = performance.now();
     const sf = this.player.throwPunch(p);
     const defense = this.ai.reactToPunch(p, now, this.cpu);
+    const { toughness, playerDamageScale } = this.opts.profile;
+    const damageScale =
+      (this.opts.kind === 'arcade' ? this.punchPacing.damageScale(playerDamageScale, p, now) : 1) / toughness;
     this.ctx.sound.whoosh(p.speed / 5);
-    this.pending.push({ p, sf, defense, at: now + TRAVEL_MS });
+    this.pending.push({ p, sf, defense, damageScale, at: now + TRAVEL_MS });
   }
 
   private resolvePending(now: number): void {
     const { world } = this.ctx;
     while (this.pending.length && this.pending[0]!.at <= now) {
-      const { p, sf, defense } = this.pending.shift()!;
+      const { p, sf, defense, damageScale } = this.pending.shift()!;
       if (!this.match.fighting) continue;
-      const r = resolvePunch(this.player, this.cpu, p, defense, sf, now, 1 / this.opts.profile.toughness);
-      boxerImpact(this.ctx, world.opponent, p, r);
+      const r = resolvePunch(this.player, this.cpu, p, defense, sf, now, damageScale);
+      boxerImpact(this.ctx, world.opponent, p, r, true);
       this.hud.chip(
-        `${PUNCH_LABEL[p.type]} · ${RESULT_LABEL[r.result]}`,
+        `${punchLabel(p)} · ${RESULT_LABEL[r.result]}`,
         r.result === 'landed' ? 'landed' : r.result === 'blocked' ? 'blocked' : 'evaded',
       );
       if (r.result === 'landed') {
+        if (r.impact > 0.58) {
+          this.ropePressure = Math.min(RING_HALF - 0.76, this.ropePressure + r.impact * 1.05);
+          this.lastHeavyHit = now;
+        }
         this.ai.onHit(now, r.impact > 0.55);
         this.hud.combo(0, r.combo);
         if (r.counter) this.hud.call('COUNTER!', true);
@@ -132,7 +158,7 @@ export class SingleMode implements Mode {
 
   private aiPunch(e: PunchEvent, now: number): void {
     const sf = this.cpu.throwPunch(e);
-    const def = this.history.bestAround(now, DEFENSE_GRACE_MS);
+    const def = this.history.bestAround(now, DEFENSE_GRACE_MS, e);
     const r = resolvePunch(
       this.cpu,
       this.player,
@@ -146,9 +172,9 @@ export class SingleMode implements Mode {
     if (r.result === 'slipped' || r.result === 'ducked')
       this.hud.chip(`${RESULT_LABEL[r.result]}!`, 'evaded');
     else if (r.result === 'blocked') {
-      this.hud.chip('Blocked', 'blocked');
+      this.hud.chip(`Blocked · ${punchLabel(e)}`, 'blocked');
       this.hud.blocked();
-    }
+    } else this.hud.chip(`Opponent · ${punchLabel(e)}`, 'landed');
     this.handle(this.match.recordDamage(1, r.damage));
   }
 
@@ -158,9 +184,11 @@ export class SingleMode implements Mode {
       if (e.type === 'bell') sound.bell(e.kind === 'start' ? 1 : 3);
       else if (e.type === 'phase') {
         if (e.phase === 'countdown') {
+          this.hud.hideTape();
           this.hud.call(`ROUND ${e.round}`);
           sound.announce(e.round === this.match.cfg.rounds ? 'Final round!' : `Round ${e.round}!`);
         } else if (e.phase === 'fight' && this.match.downFighter === null && this.match.count === 0) {
+          world.setIntro(false);
           this.hud.call('FIGHT!', true);
           sound.crowd(0.55);
         } else if (e.phase === 'knockdown') {
@@ -246,7 +274,7 @@ export class SingleMode implements Mode {
     const dtMs = f.dt * 1000;
     this.handle(this.match.update(dtMs));
     const tracker = input.trackers[0];
-    const guarding = tracker.defense.state.guard;
+    const guarding = tracker.defense.state.guard || tracker.defense.state.bodyGuard;
     this.player.tick(dtMs, now, guarding);
     this.cpu.tick(dtMs, now, this.ai.guardUp);
     this.resolvePending(now);
@@ -261,9 +289,14 @@ export class SingleMode implements Mode {
     // Opponent animation + footwork.
     const pose = this.anim.update(this.ai.action, now, f.dt, this.ai.guardUp);
     world.opponent.pose = pose;
-    this.stepX += (this.ai.stepX * 0.6 - this.stepX) * Math.min(1, f.dt * 2);
+    this.stepX += (this.ai.stepX - this.stepX) * Math.min(1, f.dt * 4);
     world.opponent.root.position.x = this.stepX;
-    world.opponent.lookAt(world.camera.position);
+    if (this.match.fighting) {
+      if (now - this.lastHeavyHit > 720) this.ropePressure = Math.max(0, this.ropePressure - f.dt * 0.95);
+      this.retreat += (this.ropePressure - this.retreat) * Math.min(1, f.dt * 8);
+      world.opponent.root.position.z = -0.5 - this.retreat;
+    }
+    world.opponent.lookAt(this.demo ? this.demoOpponent : world.camera.position);
     // First-person gloves + head from tracking (with latency-hiding prediction).
     const feat = tracker.predicted(now, input.latencyMs);
     world.gloves.update(this.demo ? null : feat, f.realDt);
@@ -275,7 +308,7 @@ export class SingleMode implements Mode {
     world.headOffset.y += (ty - world.headOffset.y) * Math.min(1, f.realDt * (downed ? 3 : 14));
     if (this.demo) {
       this.demoCam += f.realDt;
-      const modes = ['corner', 'orbit', 'side'] as const;
+      const modes = ['corner', 'side', 'overhead', 'wide'] as const;
       world.cameraMode = modes[Math.floor(this.demoCam / 9) % modes.length]!;
     }
     world.arena.excitement.value +=
@@ -296,6 +329,7 @@ export class SingleMode implements Mode {
     this.stopped = true;
     this.unsub?.();
     this.hud?.destroy();
+    this.ctx.world.setIntro(false);
     this.ctx.world.headOffset.set(0, 0, 0);
   }
 }
@@ -303,6 +337,8 @@ export class SingleMode implements Mode {
 const DEF_LABEL: Record<DefenseKind, string> = {
   none: '',
   guard: 'Guard',
+  highGuard: 'High guard',
+  bodyGuard: 'Body guard',
   slipLeft: 'Slip ◀',
   slipRight: 'Slip ▶',
   duck: 'Duck',

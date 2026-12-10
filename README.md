@@ -60,8 +60,8 @@ URL flags: `?input=synthetic` for keyboard/synthetic input, `?webgl` to force th
 
 - **The game logic is portable.** Everything in `src/core` is pure, typed TypeScript with no dependency on the camera, DOM or renderer, so it can be ported to Swift, or run in a WKWebView where Apple Vision provides landmarks. `PoseSource` (`src/core/types.ts`) is the only seam a native bridge needs to implement.
 - **Latency.** Pose inference runs in a Web Worker and never blocks rendering. Landmarks are One-Euro filtered and extrapolated ahead by the measured pipeline latency (capped at 90 ms). The debug HUD (**D**) shows render fps, tracking fps, inference ms, capture→result time, an end-to-end estimate, a flash test, JS heap and a skeleton overlay.
-- **Model choice.** The camera setup screen benchmarks HEAVY against FULL on your machine. Auto picks HEAVY when its p90 fits the real-time budget and FULL otherwise, and caches the choice. You can override it manually.
-- **Quality.** Rendering runs at maximum quality by default. Adaptive quality only steps down when frame time stays over budget. Tracking pauses while the tab is hidden.
+- **Model choice.** Auto starts with the smaller FULL model. Camera Setup still lets you benchmark both models or explicitly select and save HEAVY. Returning to the menu releases the camera and inference worker.
+- **Quality.** Auto starts at Medium and can lower to Low when frame time stays over budget. High and Ultra remain available with `?quality=high` and `?quality=ultra`. Every tier caps render resolution even on large displays. Tracking pauses while the tab is hidden.
 - **Online authority.** Each client is authoritative over its own punches. The defender resolves blocks and slips at the attacker's timestamp using its own pose history (`src/core/netcode.ts`). Disconnects trigger ICE restart and re-signaling via a room epoch.
 - **Anti-cheat basics.** The server issues a result ticket when a match starts. When a score is submitted, the server checks duration, punch rates, peak speed and score consistency before accepting it, and it rate-limits per player.
 
@@ -94,7 +94,7 @@ The cloud VM only verifies correctness. Real latency and performance have to be 
 
 1. Open **Camera setup**. Check that the resolution/fps line reads 1280×720 @ 60 (or 1920×1080 @ 30), and that an iPhone shows up as _Continuity Camera_ in the picker if you have one.
 2. Click **Benchmark HEAVY vs FULL** and note both p50/p90. Auto should choose HEAVY if its p90 is ≤ 24 ms.
-3. Complete the 10 s calibration standing about 2 m back, with your upper body in the frame guide.
+3. Sit or stand about 0.6–1.2 m from the camera with your head, shoulders and hands in view. Hold your guard to start pre-fight calibration hands-free.
 4. Press **D** in a fight. Render should hold your display rate (60/120), and tracking should run at about 30–60 fps. Note the inference ms and the capture→result time.
 5. Use the **Flash test**: punch as soon as the screen flashes. The flash→punch number includes your reaction time (~200 ms), so compare it against a normal reaction test. The perceived gloves-follow-hands lag should feel under 100 ms.
 6. Punch recognition: throw 10 each of jab, cross, hooks and uppercuts. Watch the hit feed for misclassifications and false positives while you are just moving around.
@@ -106,8 +106,23 @@ The cloud VM only verifies correctness. Real latency and performance have to be 
 
 ## Credits & licenses
 
-- Boxer character and animations: [Quaternius](https://quaternius.com) _Universal Base Characters_ and _Universal Animation Library_, **CC0 1.0**.
+- The two visible fighters are original [Epic MetaHumans](https://www.metahuman.com/en-US/license), not likenesses of real boxers.
+- Hidden control rig and animation clips: [Quaternius](https://quaternius.com) _Universal Base Characters_ and _Universal Animation Library_, **CC0 1.0**.
+- Selected boxing movement and reaction curves are adapted from [Adobe Mixamo](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html). The game ships only quantized rig controls, not source FBXs, characters, or skeletons. To rebuild the curves from licensed 30 fps, skinless FBX exports, run `node scripts/retarget-boxing-motion.mjs <FBX directory> src/render/boxing-mocap.json`, then format the JSON. The script expects the `arena-<motion>.fbx` filenames.
 - Arena HDRI: [Poly Haven — Empty Warehouse 01](https://polyhaven.com/a/empty_warehouse_01) by Sergej Majboroda, **CC0**.
+- Scanned PBR maps (glove leather, canvas, apron, ropes, floor, seats): [Poly Haven](https://polyhaven.com) and [ambientCG](https://ambientcg.com), **CC0**; per-asset sources and per-tier sizes in [`public/textures/LICENSES.md`](public/textures/LICENSES.md).
 - Pose models: Google MediaPipe PoseLandmarker (full/heavy), **Apache 2.0**.
 - Test fixture `tests/fixtures/boxing-training.webm`: re-encoded from [“Boxing training”](https://commons.wikimedia.org/wiki/File:Boxing_training.webm) on Wikimedia Commons, **CC BY-SA 3.0**.
 - three.js (MIT), Convex (Apache 2.0), qrcode (MIT). All sound is synthesized at runtime with Web Audio.
+
+### Rebuilding fighter assets
+
+Store the original `BoxerA.glb` (heavyweight) and `BoxerB.glb` (compact fighter) outside `public/`. The source exports and their inventory are in `assets/metahuman-fighters/` on the `devin/metahuman-fighters` source branch.
+
+```sh
+node scripts/pack-metahuman-fighters.mjs /path/to/source/exports
+```
+
+The script writes meshopt geometry and High/Medium/Low WebP maps under `public/models/fighters/`. Each quality tier downloads the same geometry and only its own maps (Ultra also uses High maps). New exports should retain the same joint names, facial morph names, material names and +Z-forward orientation. Only the generated files belong in the game build.
+
+The hidden Quaternius rig is separate. To regenerate it, recover `public/models/boxer.glb` and `public/models/boxer-anims.glb` from the base visual commit `6d52e47` into a directory outside `public/`, then run `node scripts/pack-boxer-controls.mjs <boxer.glb> <boxer-anims.glb>`.

@@ -6,15 +6,18 @@ import * as THREE from 'three/webgpu';
 import type { BodyFeatures } from '../core/body';
 import type { Hand } from '../core/types';
 import { trackedRoll } from './animators';
-import { makeGlove, orientGlove } from './gloves';
+import { GLOVE_INSET, makeFirstPersonGloveLogo, makeGlove, orientGlove } from './gloves';
 
 const SHOULDER_OFFSET = new THREE.Vector3(0, -0.3, -0.12);
 const UP = new THREE.Vector3(0, 1, 0);
 const FORWARD = new THREE.Vector3(0, 0, -1);
+const LOGO_OFFSET = new THREE.Vector3(0, 0, -0.105);
+const logoOffsetScratch = new THREE.Vector3();
 
 export class FirstPersonGloves {
   group = new THREE.Group();
   private gloves: Record<Hand, THREE.Mesh>;
+  private logos: Record<Hand, THREE.Group | null>;
   private arms: Record<Hand, THREE.Mesh>;
   private reach = 0.66;
   visible = true;
@@ -27,6 +30,7 @@ export class FirstPersonGloves {
 
   constructor(camera: THREE.Camera, color = 0x1b3fa6) {
     this.gloves = { left: makeGlove(color, true), right: makeGlove(color, false) };
+    this.logos = { left: makeFirstPersonGloveLogo(color), right: makeFirstPersonGloveLogo(color) };
     const armMat = new THREE.MeshPhysicalMaterial({
       color: 0x7a5540,
       roughness: 0.7,
@@ -37,8 +41,9 @@ export class FirstPersonGloves {
     this.arms = { left: new THREE.Mesh(armGeo, armMat), right: new THREE.Mesh(armGeo, armMat) };
     for (const h of ['left', 'right'] as const) {
       this.gloves[h].castShadow = false;
-      this.gloves[h].scale.multiplyScalar(1.0);
+      this.gloves[h].scale.multiplyScalar(0.93);
       this.group.add(this.gloves[h], this.arms[h]);
+      if (this.logos[h]) this.group.add(this.logos[h]!);
     }
     camera.add(this.group);
   }
@@ -76,14 +81,20 @@ export class FirstPersonGloves {
       const len = Math.max(0.05, dir.length());
       dir.normalize();
       const g = this.gloves[h];
-      g.position.copy(w).addScaledVector(dir, 0.07);
+      g.position.copy(w).addScaledVector(dir, GLOVE_INSET * 0.93);
       const lateral = Math.abs(a.wrist.x - a.shoulder.x);
       const want = trackedRoll(a.extension, lateral);
       this.roll[h] += (want - this.roll[h]) * Math.min(1, dt * 20);
       orientGlove(g.quaternion, dir, UP, FORWARD, this.roll[h], h);
+      const logo = this.logos[h];
+      if (logo) {
+        logo.position.copy(g.position).add(logoOffsetScratch.copy(LOGO_OFFSET).applyQuaternion(g.quaternion));
+        logo.position.z += 0.004;
+      }
       const arm = this.arms[h];
-      arm.position.copy(e).addScaledVector(dir, len / 2);
-      arm.scale.set(1, len * 0.9, 1);
+      const forearm = Math.max(0.04, len - 0.035);
+      arm.position.copy(e).addScaledVector(dir, forearm / 2);
+      arm.scale.set(1, forearm, 1);
       arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
       g.getWorldPosition(this.world[h]);
     }

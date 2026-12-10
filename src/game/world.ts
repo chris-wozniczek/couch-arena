@@ -6,10 +6,12 @@
 import * as THREE from 'three/webgpu';
 import { Arena } from '../render/arena';
 import { Boxer, loadBoxerAssets } from '../render/boxer';
-import { Engine, TIERS, type QualityTier } from '../render/engine';
+import { loadCrowdAssets } from '../render/crowd-assets';
+import { AUTO_TIER, Engine, TIERS, type QualityTier } from '../render/engine';
 import { FirstPersonGloves } from '../render/fpGloves';
+import { setPhotoTier } from '../render/textures';
 
-export type CameraMode = 'firstPerson' | 'side' | 'orbit' | 'replay' | 'corner';
+export type CameraMode = 'firstPerson' | 'side' | 'orbit' | 'replay' | 'corner' | 'overhead' | 'wide';
 
 export interface FrameInfo {
   /** Real time (performance.now). */
@@ -57,6 +59,15 @@ export class World {
   private tierCooldown = 0;
   private fixedTier = false;
   private camTarget = new THREE.Vector3();
+  private lastCameraMode: CameraMode | null = null;
+  private replayOverhead = false;
+  /** Fight-intro depth of field: 0..1 blend, eased in and out. */
+  private intro = false;
+  private introDof = 0;
+  private introDofOn = false;
+  /** Previous camera-space glove positions, for punch motion blur. */
+  private gloveTrack: THREE.Vector3[] = [];
+  private cutFrame = true;
   paused = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -86,25 +97,56 @@ export class World {
     onProgress(0.05, 'Starting renderer');
     await this.engine.init();
     onProgress(0.2, 'Building arena');
+    setPhotoTier(this.engine.info.tier);
     this.arena = new Arena(this.scene);
     this.scene.add(this.camera);
     onProgress(0.35, 'Loading fighters');
-    const [assets] = await Promise.all([
-      loadBoxerAssets(base),
-      this.arena.loadEnvironment(this.engine.renderer, `${base}env/arena.hdr`),
-    ]);
+    const loadingFighters = loadBoxerAssets(base, this.engine.info.tier);
+    const loadingCrowd = loadCrowdAssets(base);
+    this.arena.loadEnvironment(this.engine.renderer);
+    const crowdArchetypes = await loadingCrowd;
+    if (crowdArchetypes?.length) {
+      this.arena.crowd.useArchetypes(crowdArchetypes, this.engine.info.tier);
+      this.arena.crowd.addRingside(this.arena.ringsidePeople);
+      this.arena.addPhotographerProps();
+    }
+    onProgress(0.45, 'Baking bounce light');
+    this.arena.setTier(this.engine.info.tier);
+    this.arena.crowd.bakeImpostors(this.engine.renderer, this.engine.info.tier);
+    this.arena.bakeBounceLight(this.engine.renderer, this.engine.info.tier);
+    const assets = await loadingFighters;
     onProgress(0.75, 'Rigging');
-    this.opponent = new Boxer(assets, { gloveColor: 0xb3122a, trunkTint: 0x8c0f22 });
+    this.opponent = new Boxer(assets, { fighter: 0, gloveColor: 0xb3122a, trunkTint: 0xa91e37 });
     this.opponent.root.position.set(0, 0, -0.5);
-    this.second = new Boxer(assets, { gloveColor: 0x1b3fa6, trunkTint: 0x14308c });
+    this.second = new Boxer(assets, { fighter: 1, gloveColor: 0x1b3fa6, trunkTint: 0x22478d });
     this.second.root.position.set(0, 0, 0.5);
     this.second.root.visible = false;
+    const showBranding = this.engine.info.tier !== 'low';
+    this.opponent.setBrandingVisible(showBranding);
+    this.second.setBrandingVisible(showBranding);
     this.scene.add(this.opponent.root, this.second.root);
+    this.arena.setRefereeFighters(this.opponent.root, this.second.root);
+    await this.arena.bakeFighterBanners(
+      this.engine.renderer,
+      [
+        { root: this.opponent.root, name: 'VOLKOV', record: '14-0 · 11 KO', accent: 0xa91e37 },
+        { root: this.second.root, name: 'REYES', record: '12-1 · 8 KO', accent: 0x22478d },
+      ],
+      this.engine.info.tier,
+    );
+    this.arena.contact.casters = [this.opponent, this.second];
     this.gloves = new FirstPersonGloves(this.camera);
     onProgress(0.9, 'Compiling shaders');
     await this.engine.renderer.compileAsync(this.scene, this.camera);
     onProgress(1, 'Ready');
     this.engine.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  /** Per-render scene prep (also driven by the reference-shot harness). */
+  beforeRender(): void {
+    this.arena.prepareShadows();
+    this.arena.contact.strength.value = this.engine.info.tier === 'low' ? 0 : 1;
+    this.arena.contact.update();
   }
 
   hitStop(ms: number): void {
@@ -120,13 +162,19 @@ export class World {
     this.shakeAmt = Math.min(0.08, this.shakeAmt + amount);
   }
 
-  /** Motion blur + flash kick on hits. */
+  /** Motion blur + flash kick on hits; the crowd jumps up on the big ones. */
   impactFx(strength: number, onPlayer: boolean): void {
+    this.arena.react(strength);
     const fx = this.engine.fx;
     fx.blur.value = Math.max(fx.blur.value, 0.6 + strength * 1.2);
     this.engine.setMotionBlur(true);
     if (onPlayer) fx.damage.value = Math.min(1, fx.damage.value + 0.5 + strength * 0.6);
     else fx.flash.value = Math.max(fx.flash.value, 0.03 + strength * 0.05);
+  }
+
+  /** Shallow focus on the opponent while the tale of the tape / round call is up. */
+  setIntro(on: boolean): void {
+    this.intro = on;
   }
 
   setTwoBoxers(on: boolean): void {
@@ -143,7 +191,7 @@ export class World {
     if (this.replay.length < 10) return Promise.resolve();
     return new Promise((resolve) => {
       this.replaying = { start: performance.now(), frames: [...this.replay], speed, done: resolve };
-      this.engine.setDof(true);
+      this.engine.setDof(this.engine.info.tier !== 'low');
     });
   }
 
@@ -188,9 +236,12 @@ export class World {
       this.record(now);
     }
     this.updateCamera(realDt, now);
+    this.updateIntroDof(realDt);
+    this.punchBlur(realDt);
     this.arena.update(realDt, this.arena.excitement.value);
     if (now - this.lastRender >= this.minFrameMs) {
       this.lastRender = now;
+      this.beforeRender();
       this.engine.render();
     }
     this.onAfterRender?.();
@@ -209,6 +260,8 @@ export class World {
       r.done();
       return;
     }
+    this.replayOverhead = pt - t0 > span * 0.62;
+    this.engine.setDof(!this.replayOverhead && this.engine.info.tier !== 'low');
     let i = 0;
     while (i < frames.length - 2 && frames[i + 1]!.t < pt) i++;
     const a = frames[i]!;
@@ -217,9 +270,64 @@ export class World {
     this.opponent.applySnapshot(a.boxers[0]!, b.boxers[0]!, k);
     if (this.second.root.visible) this.second.applySnapshot(a.boxers[1]!, b.boxers[1]!, k);
     const fx = this.engine.fx;
-    fx.dofAmount.value = 0.9;
+    fx.dofAmount.value = this.replayOverhead ? 0 : 0.9;
     const head = this.opponent.headWorld();
     fx.focus.value = this.camera.position.distanceTo(head);
+    // Film shutter in slow motion: velocities per displayed frame shrink with the replay speed.
+    fx.blur.value = Math.max(fx.blur.value, 0.3 / r.speed);
+    this.engine.setMotionBlur(true);
+  }
+
+  private updateIntroDof(dt: number): void {
+    if (this.replaying) return;
+    const target = this.intro && this.engine.info.tier !== 'low' ? 1 : 0;
+    this.introDof += (target - this.introDof) * Math.min(1, dt * (target ? 5 : 2.2));
+    const fx = this.engine.fx;
+    if (this.introDof > 0.02) {
+      this.introDofOn = true;
+      this.engine.setDof(true);
+      fx.dofAmount.value = 0.8 * this.introDof;
+      fx.focus.value = this.camera.position.distanceTo(this.opponent.headWorld());
+    } else if (this.introDofOn) {
+      this.introDofOn = false;
+      this.introDof = 0;
+      fx.dofAmount.value = 0;
+      this.engine.setDof(false);
+    }
+  }
+
+  /**
+   * Fast gloves (punches, both boxers and first-person) drive the velocity-buffer motion blur, so
+   * the 12-tap pass only runs while something is actually moving fast. Low keeps hit blur only.
+   */
+  private punchBlur(dt: number): void {
+    const view = this.camera.matrixWorldInverse;
+    const points: THREE.Vector3[] = [];
+    const add = (p: THREE.Vector3) => points.push(p.applyMatrix4(view));
+    if (this.opponent.root.visible) {
+      add(this.opponent.gloveWorld('left'));
+      add(this.opponent.gloveWorld('right'));
+    }
+    if (this.second.root.visible) {
+      add(this.second.gloveWorld('left'));
+      add(this.second.gloveWorld('right'));
+    }
+    if (this.gloves.visible) {
+      add(this.gloves.world.left.clone());
+      add(this.gloves.world.right.clone());
+    }
+    const prev = this.gloveTrack;
+    let speed = 0;
+    if (!this.cutFrame && prev.length === points.length && dt > 0) {
+      for (let i = 0; i < points.length; i++) speed = Math.max(speed, points[i]!.distanceTo(prev[i]!) / dt);
+    }
+    this.gloveTrack = points;
+    this.cutFrame = false;
+    // Above ~25 m/s it is a teleport (reset, replay seek), not a punch.
+    if (this.engine.info.tier === 'low' || speed < 2.8 || speed > 25) return;
+    const fx = this.engine.fx;
+    fx.blur.value = Math.max(fx.blur.value, Math.min(0.85, (speed - 2.8) * 0.16));
+    this.engine.setMotionBlur(true);
   }
 
   private updateCamera(dt: number, now: number): void {
@@ -232,7 +340,19 @@ export class World {
       (Math.random() - 0.5) * s,
       (Math.random() - 0.5) * s * 0.5,
     );
-    const mode = this.replaying ? 'replay' : this.cameraMode;
+    this.arena.setTier(this.engine.info.tier);
+    const mode = this.replaying ? (this.replayOverhead ? 'overhead' : 'replay') : this.cameraMode;
+    this.arena.setRefereeVisible(mode !== 'firstPerson');
+    this.engine.fx.broadcastLens.value =
+      mode === 'side' || mode === 'corner' || mode === 'replay' || mode === 'wide' || mode === 'orbit'
+        ? 1
+        : 0;
+    const cut = (mode === 'replay' || mode === 'overhead' || mode === 'wide') && this.lastCameraMode !== mode;
+    if (this.lastCameraMode !== mode) {
+      this.cutFrame = true;
+      if (cut) this.engine.cut();
+    }
+    this.lastCameraMode = mode;
     const desired = new THREE.Vector3();
     const look = new THREE.Vector3();
     let fov: number;
@@ -243,29 +363,41 @@ export class World {
       cam.position.copy(desired).add(shake);
       this.camTarget.lerp(look, Math.min(1, dt * 12));
     } else if (mode === 'side') {
-      desired.set(3.5, 1.9, 0);
-      look.set(0, 1.25, 0);
-      fov = 44;
+      desired.set(6.8, 1.75, 0);
+      look.set(0, 1.3, 0);
+      fov = 26;
       cam.position.lerp(desired, Math.min(1, dt * 3)).add(shake);
       this.camTarget.lerp(look, Math.min(1, dt * 3));
     } else if (mode === 'corner') {
-      desired.set(2.4, 2.2, 2.6);
-      look.set(0, 1.2, -0.3);
-      fov = 45;
+      desired.set(5.2, 1.9, 4.3);
+      look.set(0, 1.25, -0.2);
+      fov = 30;
       cam.position.lerp(desired, Math.min(1, dt * 2)).add(shake);
       this.camTarget.lerp(look, Math.min(1, dt * 2));
+    } else if (mode === 'wide') {
+      desired.set(8.4, 4.6, 9.7);
+      look.set(0, 3.0, 0);
+      fov = 48;
+      cam.position.lerp(desired, cut ? 1 : Math.min(1, dt * 3));
+      this.camTarget.lerp(look, cut ? 1 : Math.min(1, dt * 4));
+    } else if (mode === 'overhead') {
+      desired.set(0.8, 5.85, 1.05);
+      look.set(0, 0, 0);
+      fov = 57;
+      cam.position.lerp(desired, cut ? 1 : Math.min(1, dt * 4));
+      this.camTarget.lerp(look, cut ? 1 : Math.min(1, dt * 6));
     } else if (mode === 'replay') {
       this.orbitT += dt * 0.35;
       const c = this.opponent.root.position;
       desired.set(
-        c.x + Math.sin(this.orbitT + 0.8) * 2.1,
+        c.x + Math.sin(this.orbitT + 0.8) * 3.6,
         1.25 + Math.sin(now / 2000) * 0.1,
-        c.z + Math.cos(this.orbitT + 0.8) * 2.1,
+        c.z + Math.cos(this.orbitT + 0.8) * 3.6,
       );
       look.copy(this.opponent.headWorld()).add(new THREE.Vector3(0, -0.35, 0));
-      fov = 38;
-      cam.position.lerp(desired, Math.min(1, dt * 4));
-      this.camTarget.lerp(look, Math.min(1, dt * 6));
+      fov = 28;
+      cam.position.lerp(desired, cut ? 1 : Math.min(1, dt * 4));
+      this.camTarget.lerp(look, cut ? 1 : Math.min(1, dt * 6));
     } else {
       this.orbitT += dt * 0.08;
       desired.set(
@@ -279,7 +411,7 @@ export class World {
       this.camTarget.lerp(look, Math.min(1, dt * 2));
     }
     if (Math.abs(cam.fov - fov) > 0.05) {
-      cam.fov += (fov - cam.fov) * Math.min(1, dt * 4);
+      cam.fov += (fov - cam.fov) * (cut ? 1 : Math.min(1, dt * 4));
       cam.updateProjectionMatrix();
     }
     cam.lookAt(this.camTarget);
@@ -297,11 +429,17 @@ export class World {
     if (this.tierCooldown > 0 || ft.length < 60 || document.hidden || this.fixedTier) return;
     const i = TIERS.indexOf(this.engine.info.tier);
     if (avg > 20.5 && i < TIERS.length - 1) {
-      this.engine.setTier(TIERS[i + 1]!);
+      const tier = TIERS[i + 1]!;
+      this.engine.setTier(tier);
+      this.opponent.setBrandingVisible(tier !== 'low');
+      this.second.setBrandingVisible(tier !== 'low');
       this.tierCooldown = 4;
       ft.length = 0;
-    } else if (avg < 14 && i > 0 && this.tierCooldown < -20) {
-      this.engine.setTier(TIERS[i - 1]!);
+    } else if (avg < 14 && i > TIERS.indexOf(AUTO_TIER) && this.tierCooldown < -20) {
+      const tier = TIERS[i - 1]!;
+      this.engine.setTier(tier);
+      this.opponent.setBrandingVisible(tier !== 'low');
+      this.second.setBrandingVisible(tier !== 'low');
       this.tierCooldown = 6;
       ft.length = 0;
     }

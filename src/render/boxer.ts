@@ -1,5 +1,5 @@
 /**
- * Rigged 3D boxer: a CC0 Quaternius character + Universal Animation Library clips, extended with a
+ * Rigged 3D boxer: a MetaHuman driven by a Quaternius control skeleton, extended with a
  * procedural layer on top of the mixer (aim-based two-bone arm IK for guard/jab/cross/hook/uppercut,
  * spine lean for slips/ducks, spring-damped hit reactions) and a clip-driven KO/celebration layer.
  *
@@ -13,46 +13,90 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import {
   exp,
+  cameraPosition,
   float,
   materialColor,
-  dot,
   mix,
   mx_noise_float,
+  normalLocal,
+  normalMap,
+  normalWorld,
   positionGeometry,
+  positionLocal,
+  positionWorld,
+  sin,
   smoothstep as tslSmoothstep,
   uniform,
+  texture,
+  uv,
+  vec2,
   vec3,
+  vec4,
 } from 'three/tsl';
 import { solveElbow } from '../core/synthetic';
 import type { Hand, PunchType, Target, Vec3 } from '../core/types';
-import { makeGlove, orientGlove } from './gloves';
+import { RING_HALF } from './arena';
+import {
+  type BoxingReaction,
+  HIPS_Y,
+  IDLE_DURATION,
+  LEFT_ANKLE,
+  MOTION_CHANNELS,
+  RIGHT_ANKLE,
+  boxingReactionDuration,
+  sampleBoxingMotion,
+  sampleBoxingReaction,
+} from './boxing-mocap';
+import { stanceFoot } from './footwork';
+import { GLOVE_INSET, makeGlove, orientGlove } from './gloves';
+import { loadMetaHuman, MetaHumanRig } from './metahuman';
+import type { QualityTier } from './engine';
+import { addBoxingKit } from './boxer-kit';
+import { noiseNormalMap } from './textures';
+
+let poreMap: THREE.CanvasTexture | undefined;
+const SPRAY_COUNT = 14;
+const sprayGeometry = new THREE.IcosahedronGeometry(1, 0);
+const sprayMaterial = new THREE.MeshBasicMaterial({ color: 0xc9e4ff });
+const sprayOrigin = new THREE.Vector3();
+const sprayTransform = new THREE.Matrix4();
 
 interface Assets {
-  character: GLTF;
+  controls: ControlJoint;
+  fighters: readonly [GLTF, GLTF];
   clips: Map<string, THREE.AnimationClip>;
 }
 
-let assetsPromise: Promise<Assets> | null = null;
+interface ControlJoint {
+  name: string;
+  p: [number, number, number];
+  q: [number, number, number, number];
+  children: ControlJoint[];
+}
 
-export function loadBoxerAssets(base: string): Promise<Assets> {
-  assetsPromise ??= (async () => {
-    const loader = new GLTFLoader();
-    const [character, anims] = await Promise.all([
-      loader.loadAsync(`${base}models/boxer.glb`),
-      loader.loadAsync(`${base}models/boxer-anims.glb`),
-    ]);
-    const clips = new Map(anims.animations.map((c) => [c.name, c]));
-    // Get-up pieces cut from the kneeling clip: a hand-on-canvas kneel and the push up to standing.
-    const kneel = clips.get('Fixing_Kneeling');
-    if (kneel) {
-      const fps = 30;
-      const f = (u: number) => Math.round(u * kneel.duration * fps);
-      clips.set('Kneel_Hold', THREE.AnimationUtils.subclip(kneel, 'Kneel_Hold', f(0.15), f(0.3), fps));
-      clips.set('Kneel_Stand', THREE.AnimationUtils.subclip(kneel, 'Kneel_Stand', f(0.82), f(1), fps));
-    }
-    return { character, clips };
-  })();
-  return assetsPromise;
+function controlBone(joint: ControlJoint, bones: Record<string, THREE.Bone>): THREE.Bone {
+  const bone = new THREE.Bone();
+  bone.name = joint.name;
+  bone.position.fromArray(joint.p);
+  bone.quaternion.fromArray(joint.q);
+  bones[joint.name] = bone;
+  for (const child of joint.children) bone.add(controlBone(child, bones));
+  return bone;
+}
+
+export async function loadBoxerAssets(base: string, quality: QualityTier): Promise<Assets> {
+  const loader = new GLTFLoader();
+  const [controls, anims, heavyweight, compact] = await Promise.all([
+    fetch(`${base}models/boxer-controls.json`).then((response) => {
+      if (!response.ok) throw new Error('Could not load boxer controls');
+      return response.json() as Promise<ControlJoint>;
+    }),
+    loader.loadAsync(`${base}models/boxer-motion.glb`),
+    loadMetaHuman(base, 'BoxerA', quality),
+    loadMetaHuman(base, 'BoxerB', quality),
+  ]);
+  const clips = new Map(anims.animations.map((c) => [c.name, c]));
+  return { controls, clips, fighters: [heavyweight, compact] };
 }
 
 export interface ArmPose {
@@ -108,6 +152,7 @@ export interface HitSpec {
   /** 0..1 visual strength. */
   strength: number;
   blocked: boolean;
+  broadcast?: boolean;
 }
 
 /**
@@ -115,15 +160,15 @@ export interface HitSpec {
  * eyes, cheekbones, mouth/chin, and ribs.
  */
 const BRUISE_SITES = {
-  eyeL: [0.036, 1.708, 0.078, 0.022],
-  eyeR: [-0.036, 1.708, 0.078, 0.022],
+  eyeL: [0.036, 1.684, 0.078, 0.022],
+  eyeR: [-0.036, 1.684, 0.078, 0.022],
   cheekL: [0.052, 1.668, 0.07, 0.028],
   cheekR: [-0.052, 1.668, 0.07, 0.028],
   mouth: [0, 1.622, 0.088, 0.026],
   ribsL: [0.13, 1.24, 0.08, 0.075],
   ribsR: [-0.13, 1.24, 0.08, 0.075],
 } as const;
-type BruiseSite = keyof typeof BRUISE_SITES;
+export type BruiseSite = keyof typeof BRUISE_SITES;
 const floatUniform = () => uniform(0);
 type FloatUniform = ReturnType<typeof floatUniform>;
 
@@ -158,6 +203,16 @@ const tmpM = new THREE.Matrix4();
 const UP = new THREE.Vector3(0, 1, 0);
 const FORWARD = new THREE.Vector3(0, 0, 1);
 
+interface Leg {
+  thigh: THREE.Bone;
+  calf: THREE.Bone;
+  foot: THREE.Bone;
+  rest: THREE.Vector3;
+  flat: THREE.Quaternion;
+  upper: number;
+  lower: number;
+}
+
 /** Rotate `bone` (in world space) so that its child at `childWorld` points at `targetWorld`. */
 function aimBone(
   bone: THREE.Object3D,
@@ -189,7 +244,29 @@ export class Boxer {
   /** Knockdown state: standing, on the canvas, or in the staged get-up. */
   private downState: 'up' | 'down' | 'rising' = 'up';
   private riseT = 0;
-  private riseStage = 0;
+  private collapseT = 0;
+  private staggerT = 0;
+  private staggerStrength = 0;
+  private staggerSide = 1;
+  private capturedReaction: BoxingReaction | null = null;
+  private reactionTime = 0;
+  private reactionStrength = 0;
+  private readonly motionOrigin = new THREE.Vector3();
+  private readonly motionDelta = new THREE.Vector3();
+  private stride = 0;
+  private advance = 0;
+  private gait = 0;
+  private readonly idleMotion = new Float32Array(MOTION_CHANNELS);
+  private readonly stepMotion = new Float32Array(MOTION_CHANNELS);
+  private readonly legs: Leg[] = [];
+  private readonly joint = new THREE.Vector3();
+  private readonly footTarget = new THREE.Vector3();
+  private readonly kneeTarget = new THREE.Vector3();
+  private readonly legForward = new THREE.Vector3();
+  private readonly flatFoot = new THREE.Quaternion();
+  private readonly legRotation = new THREE.Quaternion();
+  private readonly rig: MetaHumanRig;
+  private readonly gloveInset: number;
   private bruise = {} as Record<BruiseSite, FloatUniform>;
   private sweat = floatUniform();
   private bones: Record<string, THREE.Bone> = {};
@@ -216,22 +293,35 @@ export class Boxer {
   private foreLen = 0.245;
   private gloveL: THREE.Mesh;
   private gloveR: THREE.Mesh;
+  private readonly gloveClipLeft = uniform(new THREE.Vector3(0, -1000, 0));
+  private readonly gloveClipRight = uniform(new THREE.Vector3(0, -1000, 0));
   private target = new THREE.Vector3(0, 1.6, 1);
   private breathe = Math.random() * 10;
-  private fingerBones: THREE.Bone[] = [];
+  private readonly spray = new THREE.InstancedMesh(sprayGeometry, sprayMaterial, SPRAY_COUNT);
+  private readonly sprayStart = new THREE.Vector3();
+  private sprayAge = 1;
+  private spraySide = 1;
+  private sprayStrength = 0;
   /** Current arm-drop amount from body shots (0 = full guard). */
   private drop = 0;
   /** Visual state for hit flash. */
   hurtGlow = 0;
   private materials: Array<THREE.Material & { emissive?: THREE.Color }> = [];
 
-  constructor(
-    assets: Assets,
-    opts: { gloveColor: number; trunkTint?: number; heightScale?: number } = { gloveColor: 0xb3122a },
-  ) {
-    this.model = cloneSkinned(assets.character.scene);
-    this.model.traverse((o) => {
-      const m = o as THREE.SkinnedMesh;
+  constructor(assets: Assets, opts: { fighter: 0 | 1; gloveColor: number; trunkTint: number }) {
+    this.model = new THREE.Group();
+    this.model.add(controlBone(assets.controls, this.bones));
+    this.model.visible = false;
+    const fighter = cloneSkinned(assets.fighters[opts.fighter].scene);
+    this.root.add(this.model, fighter);
+    this.root.updateMatrixWorld(true);
+    this.rig = new MetaHumanRig(fighter, this.root, this.bones);
+    const head = this.rig.bones['head']!.getWorldPosition(new THREE.Vector3());
+    const pelvis = this.rig.bones['pelvis']!.getWorldPosition(new THREE.Vector3());
+    for (const k of Object.keys(BRUISE_SITES) as BruiseSite[]) this.bruise[k] = floatUniform();
+    let body: THREE.SkinnedMesh | undefined;
+    fighter.traverse((o) => {
+      const m = o as THREE.Mesh;
       if (m.isMesh) {
         m.castShadow = true;
         m.receiveShadow = true;
@@ -239,26 +329,41 @@ export class Boxer {
         const mats = Array.isArray(m.material) ? m.material : [m.material];
         m.material = mats.map((mm) => {
           const src = mm as THREE.MeshStandardMaterial;
-          const c = src.name === 'MI_Superhero_Male' ? this.skinMaterial(src, opts.trunkTint) : src.clone();
+          const skinned = m as THREE.SkinnedMesh;
+          if (skinned.isSkinnedMesh && src.name === 'body') body = skinned;
+          const c =
+            skinned.isSkinnedMesh && /^(head|body)$/.test(src.name)
+              ? this.skinMaterial(
+                  src,
+                  skinned.skeleton.bones[0]!.matrixWorld.clone().multiply(skinned.skeleton.boneInverses[0]!),
+                  head,
+                  pelvis,
+                  opts.fighter,
+                )
+              : src.name === 'eyes'
+                ? new THREE.MeshPhysicalMaterial({
+                    map: src.map,
+                    color: src.color,
+                    roughness: 0.28,
+                    clearcoat: 0.75,
+                    clearcoatRoughness: 0.12,
+                  })
+                : src.clone();
           c.envMapIntensity = 1.0;
           this.materials.push(c);
           return c;
         }) as unknown as THREE.Material;
         if (mats.length === 1) m.material = (m.material as unknown as THREE.Material[])[0]!;
       }
-      const b = o as THREE.Bone;
-      if (b.isBone) this.bones[b.name] = b;
     });
-    for (const n of Object.keys(this.bones))
-      if (/^(index|middle|ring|pinky|thumb)_0[123]_[lr]$/.test(n)) this.fingerBones.push(this.bones[n]!);
-    this.root.add(this.model);
-    this.model.scale.setScalar(opts.heightScale ?? 1);
+    if (!body) throw new Error('MetaHuman body mesh is missing');
+    addBoxingKit(fighter, this.rig.bones, opts.trunkTint, body, opts.fighter === 0 ? 'VOLKOV' : 'REYES');
     this.mixer = new THREE.AnimationMixer(this.model);
     for (const [name, clip] of assets.clips) this.actions.set(name, this.mixer.clipAction(clip));
     const idle = this.actions.get('Idle_Loop');
     idle?.play();
     this.current = idle ?? null;
-    for (const n of ['Death01', 'Hit_Chest', 'Hit_Head', 'Punch_Jab', 'Punch_Cross', 'Kneel_Stand']) {
+    for (const n of ['Death01', 'Fixing_Kneeling']) {
       const a = this.actions.get(n);
       if (a) {
         a.setLoop(THREE.LoopOnce, 1);
@@ -268,18 +373,41 @@ export class Boxer {
     this.pose = GUARD_POSE();
     this.gloveL = makeGlove(opts.gloveColor, true);
     this.gloveR = makeGlove(opts.gloveColor, false);
-    this.gloveL.scale.multiplyScalar(1.4);
-    this.gloveR.scale.multiplyScalar(1.4);
+    const wrist = this.rig.bones['hand_l']!.getWorldPosition(new THREE.Vector3());
+    const knuckle = this.rig.bones['middle_01_l']!.getWorldPosition(new THREE.Vector3());
+    const handScale = THREE.MathUtils.clamp(wrist.distanceTo(knuckle) / 0.1, 0.95, 1.14);
+    this.gloveL.scale.setScalar(handScale);
+    this.gloveR.scale.multiplyScalar(handScale);
+    this.gloveInset = GLOVE_INSET * handScale;
     this.root.add(this.gloveL, this.gloveR);
+    this.spray.visible = false;
+    this.spray.frustumCulled = false;
+    this.spray.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.root.add(this.spray);
     this.measure();
+    this.update(0);
+  }
+
+  setBrandingVisible(visible: boolean): void {
+    this.root.traverse((object) => {
+      if (object.name === 'KESTREL glove logo' || object.name.endsWith('waistband lettering')) {
+        object.visible = visible;
+      }
+    });
   }
 
   /**
    * Skin: physical material with a subtle sheen and a sweat clearcoat that builds over the fight, plus
    * procedural bruising (reddening → purple swelling) painted in bind-pose space so it sticks to the rig.
    */
-  private skinMaterial(src: THREE.MeshStandardMaterial, tint?: number): THREE.MeshPhysicalNodeMaterial {
-    const m = new THREE.MeshPhysicalNodeMaterial();
+  private skinMaterial(
+    src: THREE.MeshStandardMaterial,
+    bind: THREE.Matrix4,
+    head: THREE.Vector3,
+    pelvis: THREE.Vector3,
+    fighter: 0 | 1,
+  ): THREE.MeshSSSNodeMaterial {
+    const m = new THREE.MeshSSSNodeMaterial();
     m.name = src.name;
     m.map = src.map;
     m.normalMap = src.normalMap;
@@ -289,43 +417,200 @@ export class Boxer {
     m.roughness = src.roughness;
     m.metalness = src.metalness;
     m.color.set(0xffffff);
-    m.sheen = 0.35;
-    m.sheenRoughness = 0.55;
-    m.sheenColor = new THREE.Color(0xd08a70);
-    m.specularIntensity = 0.6;
-    const p = positionGeometry;
+    m.sheen = 0.04;
+    m.sheenRoughness = 0.68;
+    m.sheenColor = new THREE.Color(0xb4aa9c);
+    const bodySkin = src.name === 'body';
+    if (bodySkin) {
+      const gloveClipAlpha = tslSmoothstep(0.14, 0.16, positionWorld.sub(this.gloveClipLeft).length()).mul(
+        tslSmoothstep(0.14, 0.16, positionWorld.sub(this.gloveClipRight).length()),
+      );
+      m.opacityNode = gloveClipAlpha;
+      m.maskNode = gloveClipAlpha.greaterThan(0.5);
+      m.alphaTest = 0;
+    }
+    if (src.normalMap) poreMap ??= noiseNormalMap(128, 40, 1.9, 21);
+    const p = uniform(bind.clone()).mul(vec4(positionGeometry, 1)).xyz;
     const grain = mx_noise_float(p.mul(70)).mul(0.35).add(0.75);
+    const wet = mx_noise_float(p.mul(vec3(65, 19, 65)))
+      .mul(0.5)
+      .add(0.5);
+    const beadNoise = mx_noise_float(p.mul(195)).mul(0.5).add(0.5);
+    const beads = tslSmoothstep(0.78, 0.91, beadNoise);
+    const faceY = p.y.sub(head.y);
+    const torsoY = p.y.sub(pelvis.y);
+    const absX = p.x.sub(pelvis.x).abs();
+    const front = tslSmoothstep(
+      (bodySkin ? pelvis.z : head.z) + 0.04,
+      (bodySkin ? pelvis.z : head.z) + 0.11,
+      p.z,
+    );
+    const chestHair = tslSmoothstep(pelvis.y + 0.22, pelvis.y + 0.34, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y + 0.63, pelvis.y + 0.76, p.y)))
+      .mul(float(1).sub(tslSmoothstep(0.09, 0.14, absX)));
+    const bellyHair = tslSmoothstep(pelvis.y + 0.04, pelvis.y + 0.11, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y + 0.26, pelvis.y + 0.34, p.y)))
+      .mul(float(1).sub(tslSmoothstep(0.07, 0.12, absX)));
+    const forearmHair = tslSmoothstep(pelvis.y + 0.56, pelvis.y + 0.66, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y + 1.03, pelvis.y + 1.14, p.y)))
+      .mul(float(1).sub(tslSmoothstep(0.045, 0.095, absX.sub(0.26).abs())));
+    const shinHair = tslSmoothstep(pelvis.y - 0.72, pelvis.y - 0.62, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y - 0.34, pelvis.y - 0.24, p.y)))
+      .mul(float(1).sub(tslSmoothstep(0.035, 0.08, absX.sub(0.095).abs())));
+    const hairRegion = bodySkin
+      ? chestHair.add(bellyHair).add(forearmHair).add(shinHair).clamp(0, 1).mul(front)
+      : float(0);
+    const hairLines = sin(
+      p.x
+        .mul(720)
+        .add(p.z.mul(310))
+        .add(mx_noise_float(p.mul(28)).mul(3.2)),
+    )
+      .mul(0.5)
+      .add(0.5);
+    const bodyHair = tslSmoothstep(0.91, 0.98, hairLines).mul(hairRegion);
+    const shoulderBand = tslSmoothstep(pelvis.y + 0.58, pelvis.y + 0.7, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y + 0.88, pelvis.y + 0.98, p.y)))
+      .mul(tslSmoothstep(0.12, 0.18, absX))
+      .mul(float(1).sub(tslSmoothstep(0.27, 0.34, absX)));
+    const freckles = tslSmoothstep(0.91, 0.98, beadNoise)
+      .mul(shoulderBand)
+      .mul(bodySkin ? 1 : 0);
+    const forearmRegion = tslSmoothstep(pelvis.y + 0.58, pelvis.y + 0.69, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y + 1.02, pelvis.y + 1.14, p.y)))
+      .mul(float(1).sub(tslSmoothstep(0.07, 0.13, absX.sub(0.26).abs())));
+    const bicepRegion = tslSmoothstep(pelvis.y + 0.86, pelvis.y + 0.98, p.y)
+      .mul(float(1).sub(tslSmoothstep(pelvis.y + 1.24, pelvis.y + 1.34, p.y)))
+      .mul(float(1).sub(tslSmoothstep(0.06, 0.12, absX.sub(0.2).abs())));
+    const templeRegion = tslSmoothstep(0.04, 0.07, faceY)
+      .mul(float(1).sub(tslSmoothstep(0.13, 0.17, faceY)))
+      .mul(tslSmoothstep(0.045, 0.065, p.x.sub(head.x).abs()))
+      .mul(float(1).sub(tslSmoothstep(0.11, 0.14, p.x.sub(head.x).abs())))
+      .mul(front);
+    const veinRegion = bodySkin ? forearmRegion.add(bicepRegion).clamp(0, 1) : templeRegion;
+    const veinWave = sin(
+      p.y
+        .mul(72)
+        .add(sin(p.x.mul(27)).mul(2.2))
+        .add(sin(p.z.mul(33)).mul(1.4)),
+    )
+      .mul(0.5)
+      .add(0.5);
+    const veins = tslSmoothstep(0.92, 0.985, veinWave).mul(veinRegion).mul(this.sweat.mul(0.62).add(0.22));
+    const scalpRegion = float(fighter === 0 ? 1 : 0).mul(tslSmoothstep(0.075, 0.14, faceY));
+    const scalpStubble = tslSmoothstep(0.84, 0.96, beadNoise).mul(scalpRegion);
+    const bumpNoise = vec2(
+      mx_noise_float(p.mul(195).add(vec3(4.7, 1.3, 2.9))).sub(0.5),
+      mx_noise_float(p.mul(195).add(vec3(1.8, 6.2, 3.7))).sub(0.5),
+    );
+    const beadBumps = bumpNoise.mul(beads).mul(this.sweat).mul(0.14);
+    const detailBumps = bumpNoise.mul(
+      hairRegion.mul(0.026).add(scalpStubble.mul(0.034)).add(veins.mul(0.03)),
+    );
+    if (src.normalMap) {
+      const baked = texture(src.normalMap).rgb;
+      const pores = texture(poreMap!, uv().mul(bodySkin ? 32 : 21))
+        .rg.sub(0.5)
+        .mul(bodySkin ? 0.24 : 0.28);
+      const scale = bodySkin ? 1.14 : 0.94;
+      m.normalNode = normalMap(
+        vec3(baked.rg.add(pores).add(beadBumps).add(detailBumps).clamp(0, 1), baked.b),
+        vec2(src.normalScale.x * scale, src.normalScale.y * scale),
+      );
+    }
     let redness: THREE.Node<'float'> = float(0);
     let purple: THREE.Node<'float'> = float(0);
+    let swelling: THREE.Node<'float'> = float(0);
     for (const k of Object.keys(BRUISE_SITES) as BruiseSite[]) {
       const [x, y, z, r] = BRUISE_SITES[k];
-      const u = floatUniform();
-      this.bruise[k] = u;
-      const d = p.sub(vec3(x, y, z));
-      const mask = exp(d.dot(d).div(-r * r)).mul(grain);
+      const u = this.bruise[k];
+      const body = k.startsWith('ribs');
+      if (body !== (src.name === 'body')) continue;
+      const site = vec3(x, body ? pelvis.y + y - 0.95 : head.y + y - 1.6, head.z + z + 0.017);
+      const d = p.sub(site);
+      const mask = body
+        ? exp(d.dot(d).div(-r * r)).mul(grain)
+        : exp(
+            d.x
+              .mul(d.x)
+              .add(d.y.mul(d.y))
+              .div(-r * r * 1.65),
+          )
+            .mul(tslSmoothstep(site.z.sub(r * 3), site.z.sub(r * 0.6), p.z))
+            .mul(grain);
       redness = redness.add(mask.mul(u.min(0.5).mul(2)));
-      purple = purple.add(mask.mul(tslSmoothstep(0.35, 1, u)));
+      const purpleSite = mask.mul(tslSmoothstep(0.35, 1, u));
+      purple = purple.add(purpleSite);
+      if (!body && (k.startsWith('eye') || k.startsWith('cheek'))) swelling = swelling.add(purpleSite);
     }
+    const streakNoise = mx_noise_float(vec3(p.x.mul(86), p.y.mul(1.6), p.z.mul(86)))
+      .mul(0.5)
+      .add(0.5);
+    const streaks = tslSmoothstep(0.68, 0.83, streakNoise);
+    const faceRuns = streaks
+      .mul(tslSmoothstep(0.015, 0.075, faceY))
+      .mul(float(1).sub(tslSmoothstep(0.15, 0.23, faceY)))
+      .mul(tslSmoothstep(0.035, 0.065, p.x.sub(head.x).abs()))
+      .mul(float(1).sub(tslSmoothstep(0.11, 0.14, p.x.sub(head.x).abs())))
+      .mul(front);
+    const chestRuns = streaks
+      .mul(tslSmoothstep(0.22, 0.34, torsoY))
+      .mul(float(1).sub(tslSmoothstep(0.57, 0.72, torsoY)))
+      .mul(front);
+    const sweatRuns = bodySkin ? chestRuns : faceRuns;
     const base = materialColor.rgb;
-    // Trunks: the dark texture band between hips and mid-thigh, recoloured as satin in the fighter's colour.
-    const lum = dot(base, vec3(0.3, 0.59, 0.11));
-    const band = tslSmoothstep(0.6, 0.68, p.y).mul(float(1).sub(tslSmoothstep(1.06, 1.12, p.y)));
-    // Skin (even shaded skin) is strongly red-over-blue; the trunks fabric is a near-neutral grey-brown.
-    const chroma = base.r.sub(base.b).div(base.r.add(0.02));
-    const trunks = band
-      .mul(float(1).sub(tslSmoothstep(0.14, 0.24, lum)))
-      .mul(float(1).sub(tslSmoothstep(0.22, 0.36, chroma)));
-    const tc = new THREE.Color(tint ?? 0x7a0f1c);
-    const trunkColor = vec3(tc.r, tc.g, tc.b).mul(lum.mul(3.2).add(0.35));
-    // Warm the skin slightly (blood under the surface) and deepen it where sweat collects.
-    const skin = base.mul(vec3(1.04, 0.98, 0.95));
+    // Warm the skin slightly (blood under the surface); sweat darkens the skin and gathers in runs.
+    const tone = mx_noise_float(p.mul(16)).mul(0.5).add(0.5);
+    const skin = base
+      .mul(mix(vec3(0.88, 0.91, 0.75), vec3(0.96, 0.99, 0.84), tone))
+      .mul(float(1).sub(this.sweat.mul(wet.mul(0.035).add(sweatRuns.mul(0.12))).clamp(0, 0.18)))
+      .mul(mix(vec3(1), vec3(fighter === 0 ? 0.91 : 0.83), bodyHair.mul(0.65)))
+      .mul(mix(vec3(1), vec3(0.88, 0.72, 0.66), freckles.mul(0.24)))
+      .mul(mix(vec3(1), vec3(0.88, 0.98, 0.92), veins.mul(0.18)))
+      .mul(mix(vec3(1), vec3(0.84, 0.8, 0.76), scalpStubble.mul(0.16)));
     const red = mix(skin, skin.mul(vec3(1.05, 0.55, 0.5)), redness.clamp(0, 1).mul(0.75));
-    const bruised = mix(red, skin.mul(vec3(0.42, 0.26, 0.36)), purple.clamp(0, 1).mul(0.8));
-    m.colorNode = mix(bruised, trunkColor, trunks);
-    // Sweat: a thin wet clearcoat that builds over the fight, breaking up with noise; satin trunks shine.
-    const wet = mx_noise_float(p.mul(28)).mul(0.5).add(0.5);
-    m.clearcoatNode = mix(this.sweat.mul(wet.mul(0.5).add(0.5)).mul(0.7).add(0.06), float(0.55), trunks);
-    m.clearcoatRoughnessNode = mix(float(0.3).sub(this.sweat.mul(0.12)), float(0.35), trunks);
+    const bruised = mix(red, skin.mul(vec3(0.58, 0.36, 0.5)), purple.clamp(0, 1).mul(0.86));
+    m.colorNode = bruised;
+    // Subsurface scattering (wrap-around translucency): blood-red light bleeds past the terminator and
+    // glows through thin edges (ears, nostrils, knuckles) when the rim lights are behind the fighter.
+    m.thicknessColorNode = bruised.mul(vec3(0.8, 0.66, 0.62));
+    m.thicknessDistortionNode = float(0.08);
+    m.thicknessAmbientNode = float(0);
+    m.thicknessAttenuationNode = float(0.18);
+    m.thicknessPowerNode = float(3.5);
+    m.thicknessScaleNode = float(0.35);
+    if (!bodySkin) {
+      m.positionNode = positionLocal.add(normalLocal.normalize().mul(swelling.clamp(0, 1).mul(0.004)));
+    }
+    const facing = normalWorld.y.clamp(0, 1);
+    const topFacing = facing.pow(12);
+    const sheenFacing = tslSmoothstep(0.4, 0.8, facing);
+    const roughness = wet
+      .mul(0.1)
+      .add(0.62)
+      .sub(this.sweat.mul(0.04))
+      .sub(beads.mul(this.sweat).mul(0.16))
+      .add(bodyHair.mul(0.08))
+      .add(freckles.mul(0.04))
+      .add(veins.mul(0.025))
+      .add(scalpStubble.mul(0.07))
+      .add(wet.sub(0.5).mul(0.016))
+      .clamp(0.35, 0.85);
+    m.specularIntensityNode = float(0.16)
+      .add(wet.mul(0.08))
+      .add(beads.mul(this.sweat).mul(0.3))
+      .add(sheenFacing.mul(0.7));
+    m.roughnessNode = mix(roughness, float(0.24), sheenFacing).clamp(0.14, 0.8);
+    m.clearcoatNode = topFacing
+      .mul(0.62)
+      .add(this.sweat.mul(wet.mul(0.18).add(beads.mul(0.25)).add(0.04)))
+      .clamp(0, 1);
+    m.clearcoatRoughnessNode = mix(float(0.38), float(0.07), topFacing)
+      .sub(this.sweat.mul(0.06))
+      .sub(beads.mul(this.sweat).mul(0.08))
+      .clamp(0.07, 0.4);
+    const rim = cameraPosition.sub(positionWorld).normalize().dot(normalWorld).clamp(0, 1).oneMinus().pow(3);
+    m.emissiveNode = bruised.mul(vec3(0.018, 0.013, 0.012)).mul(rim);
     return m;
   }
 
@@ -335,19 +620,32 @@ export class Boxer {
     const side = h.hand === 'left' ? 'R' : 'L';
     if (h.target === 'body') return `ribs${side}`;
     if (h.type === 'uppercut') return 'mouth';
-    if (h.type === 'hook') return `cheek${side}`;
+    if (h.type === 'hook' || h.type === 'haymaker') return `cheek${side}`;
     return `eye${side}`;
   }
 
   /** Clears bruises/sweat and stands the boxer up instantly (new match). */
   reset(): void {
     for (const u of Object.values(this.bruise)) u.value = 0;
-    this.sweat.value = 0;
+    this.sweat.value = 0.045;
+    this.sprayAge = 1;
+    this.spray.visible = false;
     this.downState = 'up';
+    this.collapseT = this.staggerT = this.gait = this.stride = this.advance = 0;
+    this.capturedReaction = null;
+    this.motionOrigin.copy(this.root.position);
     this.procTarget = this.proceduralWeight = 1;
     this.current?.fadeOut(0.3);
     this.current = null;
     this.play('Idle_Loop', 0.3);
+  }
+
+  setWear(sweat: number, bruises: Partial<Record<BruiseSite, number>>): void {
+    this.sweat.value = Number.isFinite(sweat) ? THREE.MathUtils.clamp(sweat, 0, 1) : 0;
+    for (const site of Object.keys(BRUISE_SITES) as BruiseSite[]) {
+      const amount = bruises[site] ?? 0;
+      this.bruise[site].value = Number.isFinite(amount) ? THREE.MathUtils.clamp(amount, 0, 1) : 0;
+    }
   }
 
   /** Serializes the full visual state (bones + gloves) for KO replays. */
@@ -372,6 +670,7 @@ export class Boxer {
       o.quaternion.copy(qa.slerp(qb, t));
     });
     this.root.updateMatrixWorld(true);
+    this.rig.apply();
   }
 
   private replayList: THREE.Object3D[] | null = null;
@@ -396,6 +695,26 @@ export class Boxer {
     this.shoulderLocal.copy(ul).add(ur).multiplyScalar(0.5);
     this.root.worldToLocal(this.shoulderLocal);
     this.shoulderLocal.y -= 0.03;
+    for (const s of ['l', 'r']) {
+      const thigh = this.bones[`thigh_${s}`];
+      const calf = this.bones[`calf_${s}`];
+      const foot = this.bones[`foot_${s}`];
+      if (!thigh || !calf || !foot || !foot.parent) continue;
+      const ankle = foot.getWorldPosition(new THREE.Vector3());
+      const knee = calf.getWorldPosition(new THREE.Vector3());
+      this.legs.push({
+        thigh,
+        calf,
+        foot,
+        rest: this.root.worldToLocal(ankle.clone()),
+        flat: this.root
+          .getWorldQuaternion(new THREE.Quaternion())
+          .invert()
+          .multiply(foot.getWorldQuaternion(new THREE.Quaternion())),
+        upper: knee.distanceTo(thigh.getWorldPosition(new THREE.Vector3())),
+        lower: ankle.distanceTo(knee),
+      });
+    }
   }
 
   get armLength(): number {
@@ -420,28 +739,40 @@ export class Boxer {
 
   /** World head position (for aiming punches at this boxer). */
   headWorld(out = new THREE.Vector3()): THREE.Vector3 {
-    return this.bone('Head')
-      .getWorldPosition(out)
-      .add(tmpA.set(0, 0.08, 0));
+    return this.rig.bones['head']!.getWorldPosition(out).add(tmpA.set(0, 0.08, 0));
+  }
+
+  /** World positions of one foot's ankle and ball joints (contact shadows). */
+  footWorld(side: 'l' | 'r', ankle: THREE.Vector3, ball: THREE.Vector3): void {
+    const b = this.rig.bones;
+    b[`foot_${side}`]!.getWorldPosition(ankle);
+    const toe = b[`ball_${side}`];
+    if (toe) toe.getWorldPosition(ball);
+    else ball.copy(ankle);
+  }
+
+  /** World pelvis position. */
+  pelvisWorld(out = new THREE.Vector3()): THREE.Vector3 {
+    return this.rig.bones['pelvis']!.getWorldPosition(out);
   }
 
   gloveWorld(hand: Hand, out = new THREE.Vector3()): THREE.Vector3 {
     return (hand === 'left' ? this.gloveL : this.gloveR).getWorldPosition(out);
   }
 
-  play(name: string, fade = 0.25): void {
+  play(name: string, fade = 0.25, warp = true): void {
     const a = this.actions.get(name);
     if (!a || a === this.current) return;
     a.reset().play();
-    if (this.current) a.crossFadeFrom(this.current, fade, true);
+    if (this.current) a.crossFadeFrom(this.current, fade, warp);
     this.current = a;
   }
 
-  /** Drop to the canvas. The procedural boxing layer fades out so the fall clip plays untouched. */
   knockDown(): void {
+    if (this.downState === 'down') return;
     this.downState = 'down';
-    this.procTarget = 0;
-    this.play('Death01', 0.18);
+    this.capturedReaction = null;
+    this.collapseT = 0.19;
   }
 
   get isDown(): boolean {
@@ -461,27 +792,27 @@ export class Boxer {
       return;
     }
     this.downState = 'rising';
+    this.collapseT = 0;
+    this.procTarget = 0;
     this.riseT = 0;
-    this.riseStage = 0;
-    const hold = this.actions.get('Kneel_Hold');
-    if (hold) {
-      hold.setLoop(THREE.LoopPingPong, Infinity);
-      hold.timeScale = 0.6;
+    const kneel = this.actions.get('Fixing_Kneeling');
+    this.play(kneel ? 'Fixing_Kneeling' : 'Idle_Loop', 0.56, false);
+    if (kneel) {
+      kneel.time = kneel.getClip().duration * 0.8;
+      kneel.paused = true;
     }
-    this.play(hold ? 'Kneel_Hold' : 'Idle_Loop', 0.8);
   }
 
   private updateRise(dt: number): void {
     if (this.downState !== 'rising') return;
     this.riseT += dt;
-    if (this.riseStage === 0 && this.riseT > 0.95) {
-      this.riseStage = 1;
-      const stand = this.actions.get('Kneel_Stand');
-      if (stand) stand.timeScale = 1.15;
-      this.play(stand ? 'Kneel_Stand' : 'Idle_Loop', 0.3);
-    } else if (this.riseStage === 1 && this.riseT > 1.65) {
-      this.riseStage = 2;
-      this.play('Idle_Loop', 0.4);
+    const kneel = this.actions.get('Fixing_Kneeling');
+    if (kneel) {
+      const push = THREE.MathUtils.smoothstep(this.riseT, 0.82, 1.58);
+      kneel.time = kneel.getClip().duration * THREE.MathUtils.lerp(0.8, 0.998, push);
+    }
+    if (this.riseT > 1.65) {
+      this.play('Idle_Loop', 0.4, false);
       this.procTarget = 1;
       this.downState = 'up';
     }
@@ -494,18 +825,33 @@ export class Boxer {
 
   /** Physical hit reaction + bruising, shaped by punch type, side and target. */
   hit(h: HitSpec): void {
-    const k = h.strength * (h.blocked ? 0.3 : 1);
-    if (h.blocked) this.guardKnock.kick(3 + h.strength * 4);
+    const k = Math.min(1, h.strength * (h.blocked ? 0.3 : h.broadcast ? 1.34 : 1));
+    if (h.blocked) this.guardKnock.kick(3 + h.strength * 6);
     // +1 = the head/torso turns toward this boxer's left (away from the attacker's right hand).
     const side = h.hand === 'left' ? -1 : 1;
+    if (!h.blocked && h.target === 'head' && k > 0.35) {
+      this.root.worldToLocal(this.headWorld(this.sprayStart));
+      this.sprayStart.z += 0.085;
+      this.sprayStart.y -= 0.035;
+      this.sprayAge = 0;
+      this.spraySide = side;
+      this.sprayStrength = k;
+    }
+    if (!h.blocked && !this.isDown) {
+      this.capturedReaction = h.target === 'body' ? 'body' : h.type === 'cross' ? 'head' : null;
+      this.reactionTime = 0;
+      this.reactionStrength = k;
+    }
     if (h.target === 'head' && !h.blocked) {
-      if (h.type === 'hook') {
-        this.headYaw.kick(side * 14 * k);
-        this.headRoll.kick(side * 7 * k);
-        this.torsoTwist.kick(side * 3.5 * k);
+      if (h.type === 'hook' || h.type === 'haymaker') {
+        const turn = h.type === 'haymaker' ? 1.35 : 1;
+        this.headYaw.kick(side * 14 * k * turn);
+        this.headRoll.kick(side * 7 * k * turn);
+        this.torsoTwist.kick(side * 3.5 * k * turn);
       } else if (h.type === 'uppercut') {
         this.headPitch.kick(-16 * k);
         this.torsoFold.kick(-2.5 * k);
+        if (h.broadcast) this.headSpringY.kick(-5 * k);
       } else {
         this.headPitch.kick(-(h.type === 'jab' ? 7 : 11) * k);
         this.headYaw.kick(side * 3 * k);
@@ -515,6 +861,12 @@ export class Boxer {
       this.torsoFold.kick(6 * k);
       this.armDrop.kick(6 * k);
       this.torsoTwist.kick(side * 2 * k);
+      if (h.broadcast) this.headSpringY.kick(4 * k);
+    }
+    if (!h.blocked && k > 0.54 && !this.isDown) {
+      this.staggerT = 0.64;
+      this.staggerSide = side;
+      this.staggerStrength = THREE.MathUtils.clamp(k, 0, 1);
     }
     this.bodySpring.kick(-(h.target === 'body' ? 4.5 : 3.2) * k);
     this.shake.kick(k * 4);
@@ -528,6 +880,24 @@ export class Boxer {
 
   update(dt: number): void {
     this.breathe += dt;
+    const effort = Math.max(
+      THREE.MathUtils.smoothstep(Math.max(this.pose.left.wrist.z, this.pose.right.wrist.z), 0.35, 0.56),
+      Math.abs(this.pose.twist) * 0.75,
+    );
+    this.sweat.value = Math.min(1, this.sweat.value + dt * (0.006 + effort * 0.013));
+    this.updateSpray(dt);
+    if (this.collapseT > 0) {
+      this.collapseT = Math.max(0, this.collapseT - dt);
+      if (this.collapseT === 0) {
+        this.procTarget = 0;
+        this.play('Death01', 0.23);
+      }
+    }
+    this.staggerT = Math.max(0, this.staggerT - dt);
+    if (this.capturedReaction) {
+      this.reactionTime += dt * 1.6;
+      if (this.reactionTime >= boxingReactionDuration(this.capturedReaction)) this.capturedReaction = null;
+    }
     this.updateRise(dt);
     this.proceduralWeight += (this.procTarget - this.proceduralWeight) * Math.min(1, dt * 6);
     this.mixer.update(dt);
@@ -538,7 +908,6 @@ export class Boxer {
       const d = Math.atan2(Math.sin(yaw - this.root.rotation.y), Math.cos(yaw - this.root.rotation.y));
       this.root.rotation.y += this.downState === 'up' ? d : d * Math.min(1, dt * 3);
     }
-    for (const b of this.fingerBones) b.scale.setScalar(0.35);
     const hx = this.headSpringX.update(dt);
     const hy = this.headSpringY.update(dt);
     const body = this.bodySpring.update(dt);
@@ -557,24 +926,53 @@ export class Boxer {
     const P = this.pose;
     this.model.position.set(0, 0, 0);
     if (w > 0.001) {
-      // Stance: slight crouch/bounce, lean, duck, lunge, knockback.
-      const bounce = Math.sin(this.breathe * 5.2) * 0.012;
-      this.model.position.set(-P.lean * 0.55 * w, (bounce - P.duck * 0.55) * w, (P.lunge + body * 0.12) * w);
+      const collapse =
+        this.downState !== 'down' ? 0 : THREE.MathUtils.smoothstep(0.19 - this.collapseT, 0, 0.19);
+      const recoil =
+        this.staggerT > 0 ? Math.sin((Math.PI * this.staggerT) / 0.64) * this.staggerStrength : 0;
+      const drive = THREE.MathUtils.clamp(P.lunge * 4.5 + Math.abs(P.twist) * 0.35, -0.4, 0.8);
+      const leg = this.legs[0];
+      if (leg)
+        sampleBoxingMotion(
+          'idle',
+          (this.breathe / IDLE_DURATION) % 1,
+          leg.upper + leg.lower,
+          this.idleMotion,
+        );
+      const bounce = leg ? this.idleMotion[HIPS_Y]! * 0.38 - 0.012 : Math.sin(this.breathe * 7.5) * 0.012;
+      const crouch = 0.055 + P.duck * 0.62 + collapse * 0.2 + recoil * 0.03;
+      const edge = Math.max(Math.abs(this.root.position.x), Math.abs(this.root.position.z));
+      const brace = THREE.MathUtils.smoothstep(edge, RING_HALF - 0.38, RING_HALF - 0.07);
+      const footwork = recoil * this.staggerSide;
+      this.model.position.set(
+        (-P.lean * 0.42 + footwork * 0.14) * w,
+        (bounce - crouch) * w,
+        (P.lunge * 0.8 + body * 0.09 - recoil * (0.095 + brace * 0.08)) * w,
+      );
       const spine2 = this.bone('spine_02');
       const spine3 = this.bone('spine_03');
       const pelvis = this.bone('pelvis');
-      spine2.rotateX((0.12 + P.duck * 1.3 - body * 0.4 + fold * 0.5) * w);
-      spine2.rotateZ((P.lean * 0.9 + shake * 0.03) * w);
-      spine3.rotateY((P.twist + twistT * 0.35) * w);
-      spine3.rotateX(fold * 0.25 * w);
-      pelvis.rotateY(P.twist * 0.4 * w);
+      const capture = this.capturedReaction
+        ? sampleBoxingReaction(this.capturedReaction, this.reactionTime)
+        : 0;
+      const reaction =
+        this.capturedReaction === 'body'
+          ? fold * 0.42 + capture * 0.44 * this.reactionStrength
+          : fold * 0.72 + capture * 0.3 * this.reactionStrength;
+      spine2.rotateX((0.1 + P.duck * 1.7 - body * 0.42 + reaction + collapse * 0.48 + drive * 0.07) * w);
+      spine2.rotateZ((P.lean * 0.9 + shake * 0.03 - footwork * 0.31) * w);
+      spine3.rotateY((P.twist * 0.72 + twistT * 0.42) * w);
+      const breath = Math.sin(this.breathe * 4.3) * 0.012 + Math.sin(this.breathe * 1.7) * 0.006;
+      spine3.rotateX((fold * 0.35 + drive * 0.09 + breath) * w);
+      pelvis.rotateY((P.twist * 0.56 - footwork * 0.16) * w);
+      pelvis.rotateZ(THREE.MathUtils.clamp(P.twist * 0.17 + footwork * 0.14, -0.18, 0.18) * w);
       const neck = this.bones['neck_01'];
       neck?.rotateY(yawH * 0.25 * w);
       neck?.rotateX(pitchH * 0.2 * w);
       const head = this.bone('Head');
       head.rotateY(yawH * 0.45 * w);
       head.rotateZ((hx * 0.5 + rollH * 0.4) * w);
-      head.rotateX((hy * 0.6 + pitchH * 0.45 - 0.08) * w);
+      head.rotateX((hy * 0.6 + pitchH * 0.54 + drive * 0.17 + P.duck * 0.38 - 0.06) * w);
       this.model.updateMatrixWorld(true);
       // Arm targets ride with the shoulders so the guard stays at the face when the body dips or leans.
       this.bone('upperarm_l').getWorldPosition(tmpA);
@@ -584,10 +982,99 @@ export class Boxer {
       this.shoulderShift.sub(this.shoulderLocal).multiplyScalar(w);
       this.solveArm('left', P.left, w);
       this.solveArm('right', P.right, w);
+      this.solveStance(dt, w, footwork);
     } else this.model.updateMatrixWorld(true);
+    this.rig.apply();
+    this.rig.expression((effort * 0.91 + 0.09) * w, Math.min(1, this.hurtGlow * 3.8), this.breathe);
+    this.motionOrigin.copy(this.root.position);
     this.placeGlove('left');
     this.placeGlove('right');
   }
+
+  private updateSpray(dt: number): void {
+    if (this.sprayAge >= 0.24) return;
+    this.sprayAge += dt;
+    const t = this.sprayAge;
+    this.spray.visible = t < 0.24;
+    if (!this.spray.visible) return;
+    for (let i = 0; i < SPRAY_COUNT; i++) {
+      const angle = i * 2.39996;
+      const travel = t * this.sprayStrength * (0.7 + (i % 4) * 0.32);
+      sprayOrigin.copy(this.sprayStart);
+      sprayOrigin.x += this.spraySide * travel * (0.85 + 0.27 * Math.cos(angle));
+      sprayOrigin.y += travel * (0.25 + 0.57 * Math.sin(angle)) - 3.2 * t * t;
+      sprayOrigin.z += travel * (0.15 + 0.42 * Math.cos(angle * 2));
+      const radius = (0.0024 + (i % 5) * 0.00036) * (1 - t / 0.24);
+      sprayTransform.makeScale(radius, radius, radius).setPosition(sprayOrigin);
+      this.spray.setMatrixAt(i, sprayTransform);
+    }
+    this.spray.instanceMatrix.needsUpdate = true;
+  }
+
+  private solveStance(dt: number, weight: number, stagger: number): void {
+    if (this.legs.length !== 2) return;
+    const yaw = this.root.rotation.y;
+    this.motionDelta.copy(this.root.position).sub(this.motionOrigin);
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    const rate = this.motionDelta.lengthSq() < 0.25 ** 2 ? 1 / Math.max(dt, 0.005) : 0;
+    const lateral = (this.motionDelta.x * cos - this.motionDelta.z * sin) * rate;
+    const forward = (this.motionDelta.x * sin + this.motionDelta.z * cos) * rate;
+    const stride = THREE.MathUtils.clamp(lateral * 1.8 + stagger * 1.5, -1, 1);
+    const advance = THREE.MathUtils.clamp(forward * 1.8, -1, 1);
+    const blend = 1 - Math.exp(-dt * 14);
+    this.stride += (stride - this.stride) * blend;
+    this.advance += (advance - this.advance) * blend;
+    const speed = Math.max(Math.abs(this.stride), Math.abs(this.advance));
+    this.gait = (this.gait + dt * speed * 2.9) % 1;
+    const mirror = this.stance === 'southpaw' ? -1 : 1;
+    const motion =
+      Math.abs(this.advance) > Math.abs(this.stride)
+        ? this.advance > 0
+          ? 'forward'
+          : 'back'
+        : this.stride * mirror > 0
+          ? 'left'
+          : 'right';
+    const leg = this.legs[0]!;
+    if (speed > 0.001) sampleBoxingMotion(motion, this.gait, leg.upper + leg.lower, this.stepMotion);
+    const captureWeight = speed > 0.001 ? speed * (1 - Math.min(1, Math.abs(stagger) * 2)) : 0;
+    this.root.getWorldQuaternion(this.legRotation);
+    this.legForward.copy(FORWARD).applyQuaternion(this.legRotation);
+    for (const [i, leg] of this.legs.entries()) {
+      const { thigh, calf, foot, rest, flat, upper, lower } = leg;
+      const lead = i === (this.stance === 'orthodox' ? 0 : 1);
+      const step = stanceFoot(lead, this.stride, this.gait, this.pose.twist);
+      const channel = lead ? LEFT_ANKLE : RIGHT_ANKLE;
+      this.footTarget.copy(rest);
+      this.footTarget.x +=
+        Math.sign(rest.x) * 0.045 +
+        step.x * (1 - captureWeight) +
+        (this.idleMotion[channel]! * (1 - speed) + this.stepMotion[channel]! * captureWeight) * mirror * 0.35;
+      this.footTarget.y +=
+        step.y * (1 - captureWeight) +
+        (this.idleMotion[channel + 1]! * (1 - speed) + this.stepMotion[channel + 1]! * captureWeight) * 0.55;
+      this.footTarget.z +=
+        step.z +
+        (this.idleMotion[channel + 2]! * (1 - speed) + this.stepMotion[channel + 2]! * captureWeight) * 0.35;
+      this.root.localToWorld(this.footTarget);
+      const hip = thigh.getWorldPosition(this.joint);
+      const bend = solveElbow(hip, this.footTarget, upper, lower, this.legForward);
+      this.kneeTarget.set(bend.elbow.x, bend.elbow.y, bend.elbow.z);
+      this.footTarget.set(bend.wrist.x, bend.wrist.y, bend.wrist.z);
+      aimBone(thigh, calf.getWorldPosition(this.joint), this.kneeTarget, weight);
+      aimBone(calf, foot.getWorldPosition(this.joint), this.footTarget, weight);
+      this.flatFoot
+        .setFromAxisAngle(UP, step.pivot + (lead ? -0.08 : 0.22) * Math.sign(rest.x))
+        .premultiply(this.legRotation)
+        .multiply(flat);
+      this.flatFoot.premultiply(foot.parent!.getWorldQuaternion(this.flatFootParent).invert());
+      foot.quaternion.slerp(this.flatFoot, weight);
+      foot.updateMatrixWorld(true);
+    }
+  }
+
+  private readonly flatFootParent = new THREE.Quaternion();
 
   private solveArm(hand: Hand, arm: ArmPose, w: number): void {
     const s = hand === 'left' ? 'l' : 'r';
@@ -626,13 +1113,14 @@ export class Boxer {
 
   private placeGlove(hand: Hand): void {
     const s = hand === 'left' ? 'l' : 'r';
-    const handB = this.bone(`hand_${s}`);
-    const lower = this.bone(`lowerarm_${s}`);
+    const handB = this.rig.bones[`hand_${s}`]!;
+    const lower = this.rig.bones[`lowerarm_${s}`]!;
     const g = hand === 'left' ? this.gloveL : this.gloveR;
     const hp = handB.getWorldPosition(new THREE.Vector3());
     const ep = lower.getWorldPosition(new THREE.Vector3());
     const fwd = hp.clone().sub(ep).normalize();
-    const pos = hp.clone().addScaledVector(fwd, 0.08);
+    const pos = hp.clone().addScaledVector(fwd, this.gloveInset);
+    (hand === 'left' ? this.gloveClipLeft : this.gloveClipRight).value.copy(pos);
     this.root.worldToLocal(pos);
     g.position.copy(pos);
     // Knuckles along the forearm; roll turns the fist over (root frame: +y up, +z toward the opponent).

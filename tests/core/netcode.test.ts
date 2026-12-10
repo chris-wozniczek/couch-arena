@@ -7,6 +7,7 @@ import {
   decodeDefense,
   decodeMessage,
   encodeDefense,
+  punchTypeForPeer,
   reconcileImpact,
 } from '../../src/core/netcode';
 import type { PoseSnapshot } from '../../src/core/netcode';
@@ -61,9 +62,36 @@ describe('reconcileImpact', () => {
     expect(reconcileImpact(870, clock, hist, 1990).defense).toBe('slipLeft');
     expect(reconcileImpact(700, clock, hist, 1990).defense).toBe('none');
   });
+  it('chooses the defense that covers the incoming punch', () => {
+    const history = new DefenseHistory();
+    history.push(2100, 'highGuard');
+    history.push(2140, 'slipLeft');
+    history.push(2200, 'bodyGuard');
+    expect(
+      reconcileImpact(1080, clock, history, 2220, undefined, { type: 'haymaker', target: 'head' }).defense,
+    ).toBe('highGuard');
+    expect(
+      reconcileImpact(1080, clock, history, 2220, undefined, { type: 'cross', target: 'body' }).defense,
+    ).toBe('bodyGuard');
+  });
 });
 
 describe('messages', () => {
+  it('decodes haymakers and downgrades them only for legacy peers', () => {
+    const msg = {
+      t: 'punch',
+      id: 1,
+      ts: 1,
+      hand: 'left',
+      type: 'haymaker',
+      target: 'head',
+      power: 1,
+      speed: 4,
+    };
+    expect(decodeMessage(JSON.stringify(msg))).toEqual(msg);
+    expect(punchTypeForPeer('haymaker', 1)).toBe('hook');
+    expect(punchTypeForPeer('haymaker', 2)).toBe('haymaker');
+  });
   it('validates untrusted input', () => {
     expect(decodeMessage('not json')).toBeNull();
     expect(decodeMessage(JSON.stringify({ t: 'clock', clock: 42_000, hostTs: 5 }))).toEqual({

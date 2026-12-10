@@ -9,9 +9,13 @@
  * - Pose snapshots (for rendering the remote boxer) travel on an unreliable/unordered channel; everything
  *   else on a reliable ordered channel.
  */
-import type { DefenseKind, Hand, PunchType, Target } from './types';
+import { defenseOutcome } from './combat';
+import type { DefenseKind, Hand, PunchEvent, PunchType, Target } from './types';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
+
+export const punchTypeForPeer = (type: PunchType, version: number): PunchType =>
+  type === 'haymaker' && version < 2 ? 'hook' : type;
 
 /** Compact pose snapshot for rendering the opponent (~30 Hz, unreliable). */
 export interface PoseSnapshot {
@@ -65,7 +69,7 @@ export type NetMessage = PoseSnapshot | ReliableMessage;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isStr = (v: unknown, max = 64): v is string => typeof v === 'string' && v.length <= max;
 const HANDS = new Set(['left', 'right']);
-const TYPES = new Set(['jab', 'cross', 'hook', 'uppercut']);
+const TYPES = new Set(['jab', 'cross', 'hook', 'haymaker', 'uppercut']);
 const TARGETS = new Set(['head', 'body']);
 const RESULTS = new Set(['landed', 'blocked', 'slipped', 'ducked']);
 
@@ -221,12 +225,22 @@ export class DefenseHistory {
    * Most favorable defense for the defender within ±`graceMs` of `t`. Rewards defenders for reacting to
    * what they saw on screen despite latency, within a small bounded window.
    */
-  bestAround(t: number, graceMs: number): DefenseKind {
-    const rank: Record<DefenseKind, number> = { none: 0, guard: 1, slipLeft: 2, slipRight: 2, duck: 2 };
+  bestAround(t: number, graceMs: number, punch?: Pick<PunchEvent, 'type' | 'target'>): DefenseKind {
+    const rank: Record<DefenseKind, number> = {
+      none: 0,
+      guard: 1,
+      highGuard: 1,
+      bodyGuard: 1,
+      slipLeft: 2,
+      slipRight: 2,
+      duck: 2,
+    };
+    const score = (kind: DefenseKind) =>
+      punch ? -defenseOutcome(punch.type, punch.target, kind).mult : rank[kind];
     let best = this.at(t - graceMs);
     for (const e of this.buf) {
       if (e.t > t + graceMs) break;
-      if (e.t >= t - graceMs && rank[e.kind] > rank[best]) best = e.kind;
+      if (e.t >= t - graceMs && score(e.kind) > score(best)) best = e.kind;
     }
     return best;
   }
@@ -254,10 +268,11 @@ export function reconcileImpact(
   history: DefenseHistory,
   now: number,
   opts: ReconcileOptions = DEFAULT_RECONCILE,
+  punch?: Pick<PunchEvent, 'type' | 'target'>,
 ): { impactAt: number; defense: DefenseKind; rewound: number } {
   const ideal = clock.toLocal(remoteTs) + opts.travelMs;
   const impactAt = Math.min(now, Math.max(now - opts.maxRewindMs, ideal));
-  return { impactAt, defense: history.bestAround(impactAt, opts.graceMs), rewound: now - impactAt };
+  return { impactAt, defense: history.bestAround(impactAt, opts.graceMs, punch), rewound: now - impactAt };
 }
 
 export type LinkState = 'connecting' | 'connected' | 'stalled' | 'lost';

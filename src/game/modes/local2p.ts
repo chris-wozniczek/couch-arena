@@ -12,7 +12,7 @@ import { trackedPose } from '../../render/animators';
 import type { Boxer } from '../../render/boxer';
 import { FightHud } from '../../ui/hud';
 import type { GameContext, Mode } from '../context';
-import { boxerImpact, PUNCH_LABEL, RESULT_LABEL } from '../feel';
+import { boxerImpact, punchLabel, RESULT_LABEL } from '../feel';
 import type { FrameInfo } from '../world';
 import { wait } from './single';
 
@@ -78,11 +78,13 @@ export class LocalTwoPlayerMode implements Mode {
       if (e.type === 'bell') sound.bell(e.kind === 'start' ? 1 : 3);
       else if (e.type === 'phase') {
         if (e.phase === 'countdown') {
+          if (e.round === 1) world.setIntro(true);
           this.hud.call(`ROUND ${e.round}`);
           sound.announce(`Round ${e.round}!`);
-        } else if (e.phase === 'fight' && this.match.downFighter === null && this.match.count === 0)
+        } else if (e.phase === 'fight' && this.match.downFighter === null && this.match.count === 0) {
+          world.setIntro(false);
           this.hud.call('FIGHT!', true);
-        else if (e.phase === 'knockdown') {
+        } else if (e.phase === 'knockdown') {
           const f = this.match.downFighter!;
           this.pending = [];
           this.boxer(f).knockDown();
@@ -129,7 +131,7 @@ export class LocalTwoPlayerMode implements Mode {
     this.handle(this.match.update(dtMs));
     for (const i of [0, 1] as const) {
       const t = input.trackers[i];
-      this.fighters[i].tick(dtMs, now, t.defense.state.guard);
+      this.fighters[i].tick(dtMs, now, t.defense.state.guard || t.defense.state.bodyGuard);
       const feat = t.predicted(now, input.latencyMs);
       const b = this.boxer(i);
       if (feat) b.pose = trackedPose(feat, 0.62, t.defense.state.headOffset);
@@ -140,11 +142,11 @@ export class LocalTwoPlayerMode implements Mode {
       const { from, p, sf } = this.pending.shift()!;
       if (!this.match.fighting) continue;
       const to = (1 - from) as 0 | 1;
-      const def = this.hist[to].bestAround(now, GRACE_MS);
+      const def = this.hist[to].bestAround(now, GRACE_MS, p);
       const r = resolvePunch(this.fighters[from], this.fighters[to], p, def, sf, now);
       boxerImpact(this.ctx, this.boxer(to), p, r);
       this.hud.chip(
-        `P${from + 1} ${PUNCH_LABEL[p.type]} · ${RESULT_LABEL[r.result]}`,
+        `P${from + 1} ${punchLabel(p)} · ${RESULT_LABEL[r.result]}`,
         r.result === 'landed' ? 'landed' : r.result === 'blocked' ? 'blocked' : 'evaded',
       );
       if (r.result === 'landed') this.hud.combo(from, r.combo);
@@ -171,6 +173,7 @@ export class LocalTwoPlayerMode implements Mode {
     this.unsub?.();
     this.hud?.destroy();
     this.ctx.input.setPlayers(1);
+    this.ctx.world.setIntro(false);
     this.ctx.world.setTwoBoxers(false);
   }
 }

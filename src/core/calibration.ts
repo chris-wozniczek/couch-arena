@@ -1,7 +1,7 @@
 /**
  * 10-second calibration: measures the player's proportions and habits so detection thresholds scale to
  * their body and distance. Phases:
- *   1. frame  (2 s)  stand still, full upper body visible → framing / distance
+ *   1. frame  (2 s)  sit or stand still, head and shoulders visible → framing / distance
  *   2. guard  (3 s)  hands up in guard → neutral head, guard height, stance, shoulder width
  *   3. punch  (5 s)  throw a few punches → arm length, personal punch speed
  */
@@ -56,10 +56,10 @@ export const CALIBRATION_PHASES: ReadonlyArray<{
   {
     phase: 'frame',
     durationMs: 2000,
-    prompt: 'Stand still — make sure your head, shoulders and hands are in frame',
+    prompt: 'Stay still — keep your head and shoulders in view',
   },
-  { phase: 'guard', durationMs: 3000, prompt: 'Hands up! Hold your guard in front of your face' },
-  { phase: 'punch', durationMs: 5000, prompt: 'Throw a few hard jabs and crosses at the camera' },
+  { phase: 'guard', durationMs: 3000, prompt: 'Bring both hands up near your chin and hold' },
+  { phase: 'punch', durationMs: 5000, prompt: 'Throw a few comfortable straight punches from your guard' },
 ];
 
 /**
@@ -79,7 +79,7 @@ export function estimateDistance(
 }
 
 export class Calibrator {
-  private startTime = -1;
+  private elapsedMs = 0;
   private samples: Record<Exclude<CalibrationPhase, 'done'>, BodyFeatures[]> = {
     frame: [],
     guard: [],
@@ -88,12 +88,11 @@ export class Calibrator {
   private peakSpeeds: number[] = [];
   private prev: BodyFeatures | null = null;
   private burstPeak = 0;
-  private invalidTime = 0;
 
   constructor(private aspect: number) {}
 
   get elapsed(): number {
-    return this.startTime < 0 ? 0 : (this.prev?.time ?? this.startTime) - this.startTime - this.invalidTime;
+    return this.elapsedMs;
   }
 
   get totalMs(): number {
@@ -118,13 +117,13 @@ export class Calibrator {
 
   /** Feed features. Time only advances while the body is valid (pauses if the player leaves frame). */
   push(b: BodyFeatures): void {
-    if (this.startTime < 0) {
-      if (!b.valid) return;
-      this.startTime = b.time;
-    }
-    if (this.prev && !b.valid) this.invalidTime += b.time - this.prev.time;
     const phase = this.state.phase;
-    if (phase !== 'done' && b.valid) {
+    if (!b.valid || (phase === 'guard' && !b.guardInFrame)) {
+      this.pause();
+      return;
+    }
+    if (this.prev) this.elapsedMs += clamp(b.time - this.prev.time, 0, 1500);
+    if (phase !== 'done') {
       this.samples[phase].push(b);
       if (phase === 'punch' && this.prev?.valid) {
         const dt = (b.time - this.prev.time) / 1000;
@@ -149,6 +148,11 @@ export class Calibrator {
       }
     }
     this.prev = b;
+  }
+
+  pause(): void {
+    this.prev = null;
+    this.burstPeak = 0;
   }
 
   get done(): boolean {

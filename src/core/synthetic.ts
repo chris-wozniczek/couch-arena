@@ -45,6 +45,8 @@ export interface SynthOptions {
   upperArm: number;
   forearm: number;
   shoulderHalf: number;
+  hookWidth: number;
+  straightDrop: number;
   /** Landmark noise std-dev in meters. */
   noise: number;
   /** Punch speed scale (1 = default). */
@@ -60,6 +62,8 @@ export const DEFAULT_SYNTH: SynthOptions = {
   upperArm: 0.29,
   forearm: 0.29,
   shoulderHalf: 0.185,
+  hookWidth: 0.3,
+  straightDrop: 0,
   noise: 0,
   speed: 1,
 };
@@ -188,14 +192,14 @@ export class SyntheticBoxer {
       let pole = v(sx * 0.4, 1, 0.25);
       const straight = isLead ? amt('jab') : amt('cross');
       if (straight > 0) {
-        const ext = v(headBase.x + sx * 0.03 * -1, shY - 0.04, sh.z - L * 0.98);
+        const ext = v(headBase.x + sx * 0.03 * -1, shY - 0.04 + o.straightDrop, sh.z - L * 0.98);
         target = lerp3(target, ext, straight);
         pole = v(sx * 0.6, 1, 0);
       }
       const hookU = phase(isLead ? 'leadHook' : 'rearHook');
       if (hookU >= 0) {
         // Arc: cock out wide, sweep across at shoulder height with the elbow up.
-        const wide = v(sh.x + sx * 0.3, shY - 0.03, sh.z - 0.34);
+        const wide = v(sh.x + sx * o.hookWidth, shY - 0.03, sh.z - 0.34);
         const across = v(headBase.x - sx * 0.14, shY - 0.05, sh.z - 0.38);
         let p: Vec3;
         if (hookU < 0.25) p = lerp3(guard, wide, smoothstep(0, 1, hookU / 0.25));

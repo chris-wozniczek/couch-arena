@@ -69,7 +69,7 @@ export interface PoseSource {
 }
 
 export type Hand = 'left' | 'right';
-export type PunchType = 'jab' | 'cross' | 'hook' | 'uppercut';
+export type PunchType = 'jab' | 'cross' | 'hook' | 'haymaker' | 'uppercut';
 export type Target = 'head' | 'body';
 export type Stance = 'orthodox' | 'southpaw';
 
@@ -85,10 +85,11 @@ export interface PunchEvent {
   time: number;
 }
 
-export type DefenseKind = 'none' | 'guard' | 'slipLeft' | 'slipRight' | 'duck';
+export type DefenseKind = 'none' | 'guard' | 'highGuard' | 'bodyGuard' | 'slipLeft' | 'slipRight' | 'duck';
 
 export interface DefenseState {
   guard: boolean;
+  bodyGuard: boolean;
   /** -1 slip to the subject's left (screen left in mirror view), +1 to the right, 0 none. */
   slip: -1 | 0 | 1;
   duck: boolean;

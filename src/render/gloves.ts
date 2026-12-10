@@ -1,86 +1,272 @@
 /** Boxing glove geometry + leather materials, shared by the first-person gloves and the 3D boxers. */
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  float,
+  materialColor,
+  materialRoughness,
+  mix,
+  mx_noise_float,
+  positionGeometry,
+  smoothstep,
+  vec3,
+} from 'three/tsl';
 import { photoTexture } from './textures';
 
-/**
- * A sculpted glove with its knuckles pointing along +z, back of the hand toward +y, thumb on −x. In a
- * right-handed frame with +x = y × z that is the wearer's right side, i.e. a left glove; mirror x for the right. Sized in meters (~0.3 m long like a 14 oz glove).
- */
+const profile = [
+  [-0.071, 0.025, 0.025, 0],
+  [-0.049, 0.045, 0.032, 0],
+  [-0.015, 0.054, 0.042, 0.004],
+  [0.037, 0.062, 0.051, 0.01],
+  [0.071, 0.06, 0.047, 0.007],
+  [0.086, 0.051, 0.039, 0.005],
+  [0.095, 0.032, 0.025, 0.004],
+  [0.099, 0, 0, 0.004],
+] as const;
+
+export const GLOVE_INSET = 0.062;
+
+function pad(x: number, y: number, z: number): THREE.Vector3 {
+  let i = 1;
+  while (i < profile.length - 1 && z > profile[i]![0]) i++;
+  const [za, xa, ya, ca] = profile[i - 1]!;
+  const [zb, xb, yb, cb] = profile[i]!;
+  const t = THREE.MathUtils.clamp((z - za) / (zb - za), 0, 1);
+  const form = (n: number) => Math.sign(n) * Math.pow(Math.abs(n), 0.73);
+  return new THREE.Vector3(
+    form(x) * THREE.MathUtils.lerp(xa, xb, t),
+    form(y) * THREE.MathUtils.lerp(ya, yb, t) + THREE.MathUtils.lerp(ca, cb, t),
+    z,
+  );
+}
+
+function tube(points: THREE.Vector3[], width: number, closed = false): THREE.TubeGeometry {
+  const curve = new THREE.CatmullRomCurve3(points, closed, 'centripetal');
+  return new THREE.TubeGeometry(curve, points.length, width, 4, closed);
+}
+
+function oval(x: number, y: number, z: number, pitch = 0): THREE.Vector3[] {
+  return Array.from({ length: 24 }, (_, i) => {
+    const a = (i * Math.PI) / 12;
+    return new THREE.Vector3(Math.cos(a) * x, Math.sin(a) * y, z + (i / 24 - 0.5) * pitch);
+  });
+}
+
+function tapeBand(height: number, z: number, radiusOffset = 0): THREE.BufferGeometry {
+  const geometry = new THREE.CylinderGeometry(
+    0.061 + radiusOffset,
+    0.066 + radiusOffset,
+    height,
+    48,
+    1,
+    true,
+  );
+  geometry.rotateX(Math.PI / 2);
+  geometry.scale(1, 0.94, 1);
+  geometry.translate(0, 0, z);
+  return geometry;
+}
+
+let geometry: THREE.BufferGeometry | undefined;
+
+/** Knuckles +z, back of hand +y, left thumb −x; right-hand meshes mirror x. */
 export function gloveGeometry(): THREE.BufferGeometry {
-  // Main fist: a sphere deformed into a rounded mitt, fuller at the knuckles.
-  const fist = new THREE.SphereGeometry(0.075, 64, 48);
+  if (geometry) return geometry;
+  const fist = new THREE.SphereGeometry(1, 32, 30);
   const p = fist.attributes.position as THREE.BufferAttribute;
-  const v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    const front = Math.max(0, v.z / 0.075);
-    v.x *= 1.0 + 0.1 * front;
-    v.y *= 0.92 + 0.12 * front - (v.y < 0 ? 0.12 : 0);
-    v.z *= 1.28;
-    // Knuckle ridge.
-    if (v.y > 0 && v.z > 0.04) v.y += 0.008 * Math.sin(((v.x + 0.08) / 0.16) * Math.PI * 4) * front;
+    const x = p.getX(i);
+    const y = p.getZ(i);
+    const z = -p.getY(i);
+    const angle = Math.atan2(y, x);
+    const v = pad(Math.cos(angle), Math.sin(angle), 0.014 + 0.085 * z);
+    if (Math.abs(z) > 0.9999) {
+      v.x = 0;
+      v.y = z < 0 ? 0 : 0.004;
+    }
     p.setXYZ(i, v.x, v.y, v.z);
   }
   fist.computeVertexNormals();
-  fist.translate(0, 0, 0.03);
-
-  // Thumb: a capsule tucked along the side.
-  const thumb = new THREE.CapsuleGeometry(0.026, 0.07, 8, 24);
+  const thumb = new THREE.CapsuleGeometry(0.024, 0.046, 5, 16);
   thumb.rotateX(Math.PI / 2);
-  thumb.rotateY(-0.35);
-  thumb.translate(-0.066, -0.02, 0.04);
-
-  // Cuff: tapered cylinder toward the wrist.
-  const cuff = new THREE.CylinderGeometry(0.055, 0.06, 0.12, 48, 4, true);
+  thumb.rotateY(0.33);
+  thumb.scale(0.94, 0.76, 1.08);
+  thumb.translate(-0.049, -0.021, -0.002);
+  const cuff = new THREE.CylinderGeometry(0.052, 0.061, 0.104, 24, 1, false);
   cuff.rotateX(Math.PI / 2);
-  cuff.translate(0, -0.005, -0.1);
-  const cuffCap = new THREE.CircleGeometry(0.055, 48);
-  cuffCap.rotateY(Math.PI);
-  cuffCap.translate(0, -0.005, -0.16);
+  cuff.scale(1, 0.93, 1);
+  cuff.translate(0, 0, -0.09);
+  const wraps: THREE.BufferGeometry[] = [
+    tapeBand(0.043, -0.1355),
+    tapeBand(0.016, -0.149, 0.001),
+    tapeBand(0.016, -0.122, 0.001),
+  ];
 
-  const g = mergeGeometries(
-    [fist, thumb, cuff, cuffCap].map((x) => x.toNonIndexed()),
-    true,
-  )!;
-  // Keep each part's smooth normals; recomputing on the non-indexed merge would facet the leather.
-  return g;
+  const panel = (a: number, z: number) => pad(Math.cos(a), Math.sin(a), z);
+  const line = Array.from({ length: 24 }, (_, i) => {
+    const a = -0.42 + (i / 23) * 4;
+    return panel(a, 0.049 + Math.sin(a) * 0.018);
+  });
+  const seams: THREE.BufferGeometry[] = [tube(line, 0.0015), tube(oval(0.055, 0.051, -0.115), 0.0021, true)];
+  for (let i = 0; i < 17; i++) {
+    const a = -0.37 + i * 0.235;
+    const stitch = [panel(a, 0.042 + Math.sin(a) * 0.018), panel(a + 0.061, 0.043 + Math.sin(a) * 0.018)];
+    seams.push(tube(stitch, 0.0011));
+  }
+
+  const parts = [mergeGeometries([fist, thumb, cuff])!, mergeGeometries(wraps)!, mergeGeometries(seams)!];
+  geometry = mergeGeometries(parts, true)!;
+  for (const part of [fist, thumb, cuff, ...wraps, ...seams, ...parts]) part.dispose();
+  return geometry;
 }
 
-/** Grained, lightly waxed leather (photo-scanned grain normal/roughness) with a glossy top coat. */
-export function leatherMaterial(color: number): THREE.MeshPhysicalMaterial {
-  return new THREE.MeshPhysicalMaterial({
+/**
+ * Grained, lightly waxed leather (photo-scanned grain normal/roughness) with a glossy top coat, worn
+ * where gloves take the punishment: scuffed, matte, slightly lighter patches over the knuckles and
+ * darker creases across the finger fold.
+ */
+export function leatherMaterial(color: number): THREE.MeshPhysicalNodeMaterial {
+  const m = new THREE.MeshPhysicalNodeMaterial({
     color,
-    roughness: 0.6,
+    roughness: 0.58,
     roughnessMap: photoTexture('leather_red_02_rough', false, 2),
     normalMap: photoTexture('leather_red_02_nor_gl', false, 2),
-    normalScale: new THREE.Vector2(0.7, 0.7),
-    clearcoat: 0.6,
-    clearcoatRoughness: 0.22,
+    normalScale: new THREE.Vector2(0.46, 0.46),
+    clearcoat: 0.57,
+    clearcoatRoughness: 0.25,
     sheen: 0.25,
     sheenRoughness: 0.5,
     sheenColor: new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.35),
   });
+  const p = positionGeometry;
+  // Knuckles face +z; wear fades in over the striking surface and the top of the fist.
+  const strike = smoothstep(0.05, 0.095, p.z).mul(smoothstep(-0.03, 0.03, p.y).mul(0.4).add(0.6));
+  const blotch = smoothstep(0.05, 0.6, mx_noise_float(p.mul(48)).mul(0.5).add(0.5));
+  const scratches = smoothstep(
+    0.62,
+    0.9,
+    mx_noise_float(p.mul(vec3(420, 40, 110)))
+      .mul(0.5)
+      .add(0.5),
+  );
+  const wear = strike.mul(blotch.mul(0.4).add(scratches.mul(0.35))).clamp(0, 1);
+  const crease = smoothstep(
+    0.75,
+    1,
+    mx_noise_float(p.mul(vec3(14, 160, 14)))
+      .abs()
+      .oneMinus(),
+  )
+    .mul(smoothstep(0.03, 0.06, p.z))
+    .mul(0.5);
+  const scuffed = mix(materialColor.rgb, materialColor.rgb.mul(1.1).add(0.015), wear);
+  m.colorNode = scuffed.mul(crease.mul(-0.35).add(1));
+  m.roughnessNode = mix(materialRoughness, float(0.78), wear.mul(0.7)).add(crease.mul(0.1));
+  m.clearcoatNode = float(0.57).mul(wear.mul(-0.6).add(1));
+  return m;
 }
 
-export function cuffMaterial(): THREE.MeshPhysicalMaterial {
-  return new THREE.MeshPhysicalMaterial({
-    color: 0xeeeae2,
-    roughness: 0.55,
-    normalMap: photoTexture('leather_red_02_nor_gl', false, 3),
-    normalScale: new THREE.Vector2(0.4, 0.4),
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.3,
+const wrapMaterial = new THREE.MeshStandardNodeMaterial({ color: 0xf0ede5, roughness: 0.97 });
+const tapeEdge = smoothstep(0.146, 0.158, positionGeometry.z.abs()).mul(0.4);
+wrapMaterial.colorNode = materialColor.rgb.mul(tapeEdge.mul(-0.14).add(1));
+wrapMaterial.roughnessNode = materialRoughness.add(tapeEdge.mul(0.02));
+const gloveMaterials = new Map<number, THREE.Material[]>();
+const gloveLogoGeometry = new THREE.PlaneGeometry(0.074, 0.022);
+gloveLogoGeometry.rotateZ(Math.PI);
+gloveLogoGeometry.rotateX(-Math.PI / 2);
+const firstPersonGloveLogoGeometry = new THREE.PlaneGeometry(0.074, 0.022);
+let gloveLogoTexture: THREE.CanvasTexture | undefined;
+let gloveLogoMaterial: THREE.MeshStandardMaterial | undefined;
+
+function logoTexture(): THREE.CanvasTexture | null {
+  if (gloveLogoTexture) return gloveLogoTexture;
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Could not create glove lettering texture');
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.font = '900 82px Arial, sans-serif';
+  context.lineJoin = 'round';
+  context.lineWidth = 8;
+  context.strokeStyle = '#182033';
+  context.fillStyle = '#f8f4ec';
+  context.strokeText('KESTREL', canvas.width / 2, canvas.height / 2, canvas.width * 0.94);
+  context.fillText('KESTREL', canvas.width / 2, canvas.height / 2, canvas.width * 0.94);
+  gloveLogoTexture = new THREE.CanvasTexture(canvas);
+  gloveLogoTexture.colorSpace = THREE.SRGBColorSpace;
+  gloveLogoTexture.anisotropy = 8;
+  return gloveLogoTexture;
+}
+
+function printedLogoMaterial(): THREE.MeshStandardMaterial | null {
+  const texture = logoTexture();
+  if (!texture) return null;
+  gloveLogoMaterial ??= new THREE.MeshStandardMaterial({
+    map: texture,
+    transparent: true,
+    alphaTest: 0.04,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    roughness: 0.88,
+    side: THREE.DoubleSide,
   });
+  return gloveLogoMaterial;
 }
 
-/** Glove mesh (groups: fist, thumb → leather; cuff → trim). */
+export function makeFirstPersonGloveLogo(color: number): THREE.Group | null {
+  const logoMaterial = printedLogoMaterial();
+  if (!logoMaterial) return null;
+  const logo = new THREE.Group();
+  logo.name = 'First-person KESTREL glove logo';
+  const patch = new THREE.Mesh(
+    firstPersonGloveLogoGeometry,
+    new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.92,
+      depthTest: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  patch.renderOrder = 1;
+  const letteringMaterial = logoMaterial.clone();
+  letteringMaterial.depthTest = false;
+  const lettering = new THREE.Mesh(firstPersonGloveLogoGeometry, letteringMaterial);
+  lettering.position.z = 0.001;
+  lettering.renderOrder = 2;
+  logo.add(patch, lettering);
+  return logo;
+}
+
 export function makeGlove(color: number, left: boolean): THREE.Mesh {
-  const geo = gloveGeometry();
-  const leather = leatherMaterial(color);
-  const trim = cuffMaterial();
-  const mesh = new THREE.Mesh(geo, [leather, leather, trim, trim]);
+  let materials = gloveMaterials.get(color);
+  if (!materials) {
+    materials = [
+      leatherMaterial(color),
+      wrapMaterial,
+      new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.48), roughness: 0.92 }),
+    ];
+    gloveMaterials.set(color, materials);
+  }
+  const mesh = new THREE.Mesh(gloveGeometry(), materials);
   if (!left) mesh.scale.x = -1;
+  const logoMaterial = printedLogoMaterial();
+  if (logoMaterial) {
+    const addLogo = (geometry: THREE.BufferGeometry, y: number) => {
+      const logo = new THREE.Mesh(geometry, logoMaterial);
+      logo.name = 'KESTREL glove logo';
+      logo.position.set(0, y, -0.074);
+      if (!left) logo.scale.x = -1;
+      logo.renderOrder = 1;
+      mesh.add(logo);
+    };
+    addLogo(gloveLogoGeometry, 0.052);
+  }
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
