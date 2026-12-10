@@ -274,7 +274,7 @@ export class SingleMode implements Mode {
     const dtMs = f.dt * 1000;
     this.handle(this.match.update(dtMs));
     const tracker = input.trackers[0];
-    const guarding = tracker.defense.state.guard;
+    const guarding = tracker.defense.state.guard || tracker.defense.state.bodyGuard;
     this.player.tick(dtMs, now, guarding);
     this.cpu.tick(dtMs, now, this.ai.guardUp);
     this.resolvePending(now);

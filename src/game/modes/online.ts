@@ -418,7 +418,7 @@ export class OnlineMode implements Mode {
           : this.match.clock;
 
     const tracker = input.trackers[0];
-    this.me.tick(dtMs, now, tracker.defense.state.guard);
+    this.me.tick(dtMs, now, tracker.defense.state.guard || tracker.defense.state.bodyGuard);
     if (connected && now - this.lastPing > 1000) {
       this.lastPing = now;
       this.link.send({ t: 'ping', t0: now });

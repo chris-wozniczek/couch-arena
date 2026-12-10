@@ -131,7 +131,7 @@ export class LocalTwoPlayerMode implements Mode {
     this.handle(this.match.update(dtMs));
     for (const i of [0, 1] as const) {
       const t = input.trackers[i];
-      this.fighters[i].tick(dtMs, now, t.defense.state.guard);
+      this.fighters[i].tick(dtMs, now, t.defense.state.guard || t.defense.state.bodyGuard);
       const feat = t.predicted(now, input.latencyMs);
       const b = this.boxer(i);
       if (feat) b.pose = trackedPose(feat, 0.62, t.defense.state.headOffset);
