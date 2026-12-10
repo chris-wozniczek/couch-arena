@@ -89,143 +89,410 @@ export function noiseRoughness(
   return t;
 }
 
-/** Ring canvas with printed ink, weave, seams and worn scuffs. */
-export function matTexture(size = 1024): THREE.CanvasTexture {
+/** Ring canvas with printed ink, weave, double-stitched seams, corner creases, rosin dust and worn scuffs. */
+export function matTexture(size = 2048): THREE.CanvasTexture {
   const [c, ctx] = canvas(size, size);
-  ctx.fillStyle = '#264a80';
+  // Deep championship canvas blue with subtle radial vignette toward the apron edges.
+  const baseGrad = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.72);
+  baseGrad.addColorStop(0, '#2a518a');
+  baseGrad.addColorStop(0.68, '#234578');
+  baseGrad.addColorStop(1, '#1a345c');
+  ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, size, size);
-  // weave
-  for (let i = 0; i < 22000; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    ctx.fillStyle = `rgba(${Math.random() < 0.5 ? '60,55,50' : '255,255,250'},${0.03 + Math.random() * 0.04})`;
-    ctx.fillRect(x, y, 2 + Math.random() * 6, 1.2);
+
+  // Subtle woven cotton-duck horizontal & vertical threads (deterministic via hash).
+  for (let i = 0; i < 36000; i++) {
+    const x = hash(i, 1, 11) * size;
+    const y = hash(i, 2, 11) * size;
+    const light = hash(i, 3, 11) > 0.5;
+    const alpha = 0.02 + hash(i, 4, 11) * 0.032;
+    ctx.fillStyle = light ? `rgba(245,248,255,${alpha})` : `rgba(12,24,44,${alpha})`;
+    if (i % 3 === 0) ctx.fillRect(x, y, 1.4, 3 + hash(i, 5, 11) * 8);
+    else ctx.fillRect(x, y, 3 + hash(i, 5, 11) * 9, 1.4);
   }
-  ctx.strokeStyle = 'rgba(9, 27, 51, 0.21)';
-  ctx.lineWidth = size * 0.0015;
-  for (const x of [0.22, 0.78]) {
+
+  // Stitched canvas panel seams (double-stitch shadow + thread highlight).
+  for (const xFrac of [0.22, 0.5, 0.78]) {
+    const sx = size * xFrac;
+    ctx.strokeStyle = 'rgba(8, 20, 40, 0.28)';
+    ctx.lineWidth = size * 0.0018;
     ctx.beginPath();
-    ctx.moveTo(size * x, 0);
-    ctx.lineTo(size * x, size);
+    ctx.moveTo(sx, 0);
+    ctx.lineTo(sx, size);
     ctx.stroke();
-  }
-  // scuffs around the center
-  for (let i = 0; i < 260; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const r = Math.random() * size * 0.35;
-    ctx.fillStyle = `rgba(14,30,52,${0.025 + Math.random() * 0.065})`;
+    ctx.strokeStyle = 'rgba(180, 205, 240, 0.12)';
+    ctx.lineWidth = size * 0.0009;
+    ctx.setLineDash([size * 0.004, size * 0.003]);
     ctx.beginPath();
-    ctx.ellipse(
-      size / 2 + Math.cos(a) * r,
-      size / 2 + Math.sin(a) * r,
-      5 + Math.random() * 30,
-      2 + Math.random() * 7,
-      Math.random() * 3,
-      0,
-      7,
-    );
-    ctx.fill();
+    ctx.moveTo(sx + size * 0.0022, 0);
+    ctx.lineTo(sx + size * 0.0022, size);
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
+
+  // Subtle radial tension creases pulling toward the four corner turnbuckles.
+  for (const [cx0, cy0] of [
+    [0, 0],
+    [size, 0],
+    [0, size],
+    [size, size],
+  ] as const) {
+    for (let k = 0; k < 5; k++) {
+      const ang = Math.atan2(size / 2 - cy0, size / 2 - cx0) + (k - 2) * 0.16;
+      const len = size * (0.12 + (k % 2) * 0.05);
+      const ex = cx0 + Math.cos(ang) * len;
+      const ey = cy0 + Math.sin(ang) * len;
+      const crease = ctx.createLinearGradient(cx0, cy0, ex, ey);
+      crease.addColorStop(0, 'rgba(6, 15, 30, 0.22)');
+      crease.addColorStop(0.5, 'rgba(185, 210, 245, 0.06)');
+      crease.addColorStop(1, 'rgba(6, 15, 30, 0)');
+      ctx.strokeStyle = crease;
+      ctx.lineWidth = size * 0.006;
+      ctx.beginPath();
+      ctx.moveTo(cx0, cy0);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+    }
+  }
+
+  // Center perimeter ring line (inner fighting boundary box).
+  const inset = size * 0.048;
+  ctx.strokeStyle = 'rgba(225, 232, 244, 0.24)';
+  ctx.lineWidth = size * 0.0035;
+  ctx.strokeRect(inset, inset, size - inset * 2, size - inset * 2);
+
+  // Center championship medallion (screen-printed ink absorbed into canvas).
   const cx = size / 2;
   ctx.save();
   ctx.translate(cx, cx);
-  ctx.globalAlpha = 0.9;
-  ctx.fillStyle = '#9f263a';
+  ctx.globalAlpha = 0.88;
+  // Outer dark navy halo ring
+  ctx.fillStyle = '#152542';
   ctx.beginPath();
-  ctx.arc(0, 0, size * 0.2, 0, Math.PI * 2);
+  ctx.arc(0, 0, size * 0.205, 0, Math.PI * 2);
   ctx.fill();
-  ctx.lineWidth = size * 0.012;
-  ctx.strokeStyle = '#f1d27a';
+  // Main crimson championship disc
+  ctx.fillStyle = '#992034';
   ctx.beginPath();
-  ctx.arc(0, 0, size * 0.185, 0, Math.PI * 2);
+  ctx.arc(0, 0, size * 0.188, 0, Math.PI * 2);
+  ctx.fill();
+  // Double metallic-gold championship trim rings
+  ctx.lineWidth = size * 0.009;
+  ctx.strokeStyle = '#e5c673';
+  ctx.beginPath();
+  ctx.arc(0, 0, size * 0.194, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.fillStyle = '#fff6e0';
+  ctx.lineWidth = size * 0.0025;
+  ctx.strokeStyle = 'rgba(255, 241, 200, 0.65)';
+  ctx.beginPath();
+  ctx.arc(0, 0, size * 0.172, 0, Math.PI * 2);
+  ctx.stroke();
+  // Typography
+  ctx.fillStyle = '#f8efe0';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `900 ${size * 0.075}px "Arial Black", Impact, sans-serif`;
-  ctx.fillText('COUCH', 0, -size * 0.04);
-  ctx.fillText('ARENA', 0, size * 0.045);
-  ctx.font = `700 ${size * 0.018}px Arial, sans-serif`;
-  ctx.fillText('WORLD WEBCAM BOXING', 0, size * 0.12);
+  ctx.font = `900 ${size * 0.068}px "Arial Black", Impact, sans-serif`;
+  ctx.fillText('COUCH', 0, -size * 0.044);
+  ctx.fillText('ARENA', 0, size * 0.038);
+  ctx.fillStyle = '#ebd398';
+  ctx.font = `700 ${size * 0.0155}px Arial, sans-serif`;
+  ctx.fillText('WORLD CHAMPIONSHIP BOXING', 0, size * 0.106);
+  ctx.fillStyle = 'rgba(248, 239, 224, 0.72)';
+  ctx.font = `700 ${size * 0.013}px Arial, sans-serif`;
+  ctx.fillText('EST. FIGHT NIGHT', 0, -size * 0.112);
   ctx.restore();
+
+  // Broadcast side markings
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#e2d6ba';
-  ctx.font = `800 ${size * 0.032}px Arial, sans-serif`;
-  for (const angle of [Math.PI / 2, Math.PI * 1.5]) {
+  ctx.fillStyle = 'rgba(232, 226, 212, 0.84)';
+  ctx.font = `800 ${size * 0.028}px Arial, sans-serif`;
+  for (const angle of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
     ctx.save();
     ctx.translate(cx, cx);
     ctx.rotate(angle);
-    ctx.fillText('F I G H T   N I G H T', 0, size * 0.34);
+    ctx.fillText(angle % Math.PI === 0 ? 'C O U C H   A R E N A' : 'F I G H T   N I G H T', 0, size * 0.345);
     ctx.restore();
   }
-  // corner marks
-  ctx.globalAlpha = 0.85;
+
+  // Fighter corner triangles
+  ctx.globalAlpha = 0.86;
   const corner = (x: number, y: number, col: string) => {
     ctx.fillStyle = col;
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.lineTo(x + (x ? -1 : 1) * size * 0.14, y);
-    ctx.lineTo(x, y + (y ? -1 : 1) * size * 0.14);
+    ctx.lineTo(x + (x ? -1 : 1) * size * 0.135, y);
+    ctx.lineTo(x, y + (y ? -1 : 1) * size * 0.135);
+    ctx.closePath();
     ctx.fill();
   };
-  corner(0, 0, '#244c9c');
-  corner(size, size, '#b3122a');
+  corner(0, 0, '#1e4696');
+  corner(size, size, '#a9182e');
   ctx.globalAlpha = 1;
-  const printCornerLogo = (x: number, y: number, name: string, bg: string) => {
-    const w = size * 0.21;
-    const h = size * 0.075;
-    ctx.fillStyle = 'rgba(7, 12, 24, 0.82)';
+
+  // Printed corner sponsor badges (integrated flat ink, no harsh box border)
+  const printCornerLogo = (x: number, y: number, name: string, accent: string) => {
+    const w = size * 0.19;
+    const h = size * 0.062;
+    ctx.fillStyle = 'rgba(10, 18, 34, 0.74)';
     ctx.fillRect(x - w / 2, y - h / 2, w, h);
-    ctx.strokeStyle = bg;
-    ctx.lineWidth = size * 0.003;
-    ctx.strokeRect(x - w / 2, y - h / 2, w, h);
-    ctx.fillStyle = '#f3ecd9';
-    ctx.font = `900 ${size * 0.025}px Arial, sans-serif`;
+    ctx.fillStyle = accent;
+    ctx.fillRect(x - w / 2, y - h / 2, size * 0.008, h);
+    ctx.fillStyle = '#ece6d8';
+    ctx.font = `900 ${size * 0.022}px Arial, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(name, x, y, w * 0.9);
+    ctx.fillText(name, x + size * 0.004, y, w * 0.86);
   };
-  printCornerLogo(size * 0.12, size * 0.12, 'VOLTWAVE', '#4b82da');
-  printCornerLogo(size * 0.88, size * 0.88, 'NORDKAP', '#d94c5b');
-  for (let i = 0; i < 420; i++) {
-    const x = hash(i, 5, 39);
-    const y = hash(i, 11, 39);
-    if (Math.hypot(x - 0.5, y - 0.5) > 0.47) continue;
+  printCornerLogo(size * 0.145, size * 0.125, 'VOLTWAVE', '#4b82da');
+  printCornerLogo(size * 0.855, size * 0.875, 'NORDKAP', '#d94c5b');
+  printCornerLogo(size * 0.855, size * 0.125, 'KESTREL', '#e2be6c');
+  printCornerLogo(size * 0.145, size * 0.875, 'ORBIT', '#e2be6c');
+
+  // Rosin chalk dust & boot pivot wear in the center combat zone (drawn OVER graphics for realism)
+  const rosin = ctx.createRadialGradient(cx, cx, size * 0.02, cx, cx, size * 0.34);
+  rosin.addColorStop(0, 'rgba(232, 236, 244, 0.14)');
+  rosin.addColorStop(0.55, 'rgba(220, 228, 240, 0.06)');
+  rosin.addColorStop(1, 'rgba(220, 228, 240, 0)');
+  ctx.fillStyle = rosin;
+  ctx.fillRect(0, 0, size, size);
+
+  // Boot scuffs & pivot smears
+  for (let i = 0; i < 520; i++) {
+    const a = hash(i, 1, 39) * Math.PI * 2;
+    const r = Math.pow(hash(i, 2, 39), 0.75) * size * 0.42;
+    const x = cx + Math.cos(a) * r;
+    const y = cx + Math.sin(a) * r;
     ctx.save();
-    ctx.translate(x * size, y * size);
+    ctx.translate(x, y);
     ctx.rotate(hash(i, 3, 39) * Math.PI);
-    ctx.scale(size * (0.008 + hash(i, 7, 39) * 0.031), size * 0.0025);
+    const sx = size * (0.006 + hash(i, 7, 39) * 0.026);
+    const sy = size * (0.0018 + hash(i, 8, 39) * 0.003);
+    ctx.scale(sx, sy);
     const wear = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-    wear.addColorStop(0, i % 3 ? '#10182736' : '#d0ccbe4a');
-    wear.addColorStop(1, '#10182700');
+    const isChalk = i % 3 === 0;
+    wear.addColorStop(0, isChalk ? 'rgba(226, 232, 240, 0.22)' : 'rgba(10, 18, 34, 0.22)');
+    wear.addColorStop(1, 'rgba(10, 18, 34, 0)');
     ctx.fillStyle = wear;
     ctx.fillRect(-1, -1, 2, 2);
     ctx.restore();
   }
+
+  // Subtle dark border shadow right along the apron edge wrap
+  const edgeW = size * 0.025;
+  const topEdge = ctx.createLinearGradient(0, 0, 0, edgeW);
+  topEdge.addColorStop(0, 'rgba(5, 10, 20, 0.42)');
+  topEdge.addColorStop(1, 'rgba(5, 10, 20, 0)');
+  ctx.fillStyle = topEdge;
+  ctx.fillRect(0, 0, size, edgeW);
+  const botEdge = ctx.createLinearGradient(0, size, 0, size - edgeW);
+  botEdge.addColorStop(0, 'rgba(5, 10, 20, 0.42)');
+  botEdge.addColorStop(1, 'rgba(5, 10, 20, 0)');
+  ctx.fillStyle = botEdge;
+  ctx.fillRect(0, size - edgeW, size, edgeW);
+
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 16;
   return t;
 }
 
-/** Apron / banner texture with repeated sponsor-style text. */
+/** Apron / banner texture with broadcast layout, subtle tension pleats and championship trim. */
 export function bannerTexture(text: string, bg: string, fg: string, w = 2048, h = 256): THREE.CanvasTexture {
   const [c, ctx] = canvas(w, h);
   const g = ctx.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0, bg);
-  g.addColorStop(1, '#05060a');
+  g.addColorStop(0.75, '#090d1a');
+  g.addColorStop(1, '#04050a');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
+
+  // Subtle top & bottom broadcast trim stripes
+  ctx.fillStyle = 'rgba(230, 200, 130, 0.35)';
+  ctx.fillRect(0, h * 0.06, w, Math.max(2, h * 0.02));
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.fillRect(0, h * 0.9, w, Math.max(2, h * 0.015));
+
+  // Subtle vertical tension pleats / vinyl folds
+  for (let i = 0; i < 42; i++) {
+    const x = (i / 42) * w + (hash(i, 3, 91) - 0.5) * (w / 60);
+    const pw = w * (0.008 + hash(i, 5, 91) * 0.012);
+    const pleat = ctx.createLinearGradient(x - pw, 0, x + pw, 0);
+    pleat.addColorStop(0, 'rgba(0,0,0,0)');
+    pleat.addColorStop(0.45, 'rgba(0,0,0,0.16)');
+    pleat.addColorStop(0.55, 'rgba(255,255,255,0.045)');
+    pleat.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = pleat;
+    ctx.fillRect(x - pw, 0, pw * 2, h);
+  }
+
   ctx.fillStyle = fg;
-  ctx.font = `900 ${h * 0.46}px "Arial Black", Impact, sans-serif`;
+  ctx.font = `900 ${h * 0.38}px "Arial Black", Impact, sans-serif`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
   const parts = text.split('|');
-  parts.forEach((p, i) => ctx.fillText(p, ((i + 0.5) / parts.length) * w, h / 2));
+  parts.forEach((p, i) => {
+    const cx = ((i + 0.5) / parts.length) * w;
+    ctx.fillText(p, cx, h * 0.5, (w / parts.length) * 0.86);
+    if (i < parts.length - 1) {
+      const divX = ((i + 1) / parts.length) * w;
+      ctx.fillStyle = 'rgba(230, 200, 130, 0.4)';
+      ctx.fillRect(divX - 2, h * 0.28, 4, h * 0.44);
+      ctx.fillStyle = fg;
+    }
+  });
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
+  return t;
+}
+
+/** Upper-bowl luxury suite / skybox fascia texture: dark tinted glass bays with warm scattered interior glow. */
+export function suiteWallTexture(w = 1024, h = 256): THREE.CanvasTexture {
+  const [c, ctx] = canvas(w, h);
+  ctx.fillStyle = '#090b12';
+  ctx.fillRect(0, 0, w, h);
+  // Top and bottom concrete fascia slabs
+  ctx.fillStyle = '#141822';
+  ctx.fillRect(0, 0, w, h * 0.18);
+  ctx.fillRect(0, h * 0.82, w, h * 0.18);
+  const bays = 16;
+  const bayW = w / bays;
+  for (let i = 0; i < bays; i++) {
+    const x = i * bayW + 6;
+    const bw = bayW - 12;
+    const by = h * 0.22;
+    const bh = h * 0.56;
+    const lit = hash(i, 7, 131);
+    const glass = ctx.createLinearGradient(0, by, 0, by + bh);
+    if (lit > 0.52) {
+      // Subtle warm lounge interior behind dark tinted glass
+      const warm = 0.16 + (lit - 0.52) * 0.26;
+      glass.addColorStop(0, `rgba(255, 204, 142, ${warm * 0.7})`);
+      glass.addColorStop(0.55, `rgba(180, 128, 86, ${warm * 0.42})`);
+      glass.addColorStop(1, 'rgba(18, 22, 34, 0.92)');
+    } else {
+      glass.addColorStop(0, 'rgba(34, 48, 78, 0.28)');
+      glass.addColorStop(1, 'rgba(10, 13, 22, 0.95)');
+    }
+    ctx.fillStyle = glass;
+    ctx.fillRect(x, by, bw, bh);
+    // Mullion highlight
+    ctx.strokeStyle = 'rgba(70, 82, 108, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, by, bw, bh);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** Flanking LED stage wall graphics for the walkout entrance portal. */
+export function stageScreenTexture(side: 'left' | 'right', w = 1024, h = 768): THREE.CanvasTexture {
+  const [c, ctx] = canvas(w, h);
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  if (side === 'left') {
+    bg.addColorStop(0, '#070c1a');
+    bg.addColorStop(0.45, '#13244a');
+    bg.addColorStop(1, '#091022');
+  } else {
+    bg.addColorStop(0, '#18080e');
+    bg.addColorStop(0.45, '#42121f');
+    bg.addColorStop(1, '#0c0814');
+  }
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle diagonal championship light streaks
+  ctx.save();
+  ctx.globalAlpha = 0.24;
+  for (let i = 0; i < 6; i++) {
+    const x = w * (0.1 + i * 0.17);
+    const streak = ctx.createLinearGradient(x, 0, x + w * 0.12, h);
+    const accent = side === 'left' ? '92, 154, 255' : '255, 118, 92';
+    streak.addColorStop(0, `rgba(${accent}, 0)`);
+    streak.addColorStop(0.5, `rgba(${accent}, 0.7)`);
+    streak.addColorStop(1, `rgba(${accent}, 0)`);
+    ctx.fillStyle = streak;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + w * 0.08, 0);
+    ctx.lineTo(x - w * 0.14, h);
+    ctx.lineTo(x - w * 0.22, h);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Championship emblem & typography
+  ctx.strokeStyle = side === 'left' ? 'rgba(130, 178, 255, 0.55)' : 'rgba(255, 148, 112, 0.55)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(24, 24, w - 48, h - 48);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#e7c982';
+  ctx.font = '700 32px Arial, sans-serif';
+  ctx.fillText('WORLD CHAMPIONSHIP BOXING', w / 2, h * 0.28);
+
+  ctx.fillStyle = '#f5f2ea';
+  ctx.font = '900 104px "Arial Black", Impact, sans-serif';
+  ctx.fillText('FIGHT', w / 2, h * 0.47);
+  ctx.fillText('NIGHT', w / 2, h * 0.61);
+
+  ctx.fillStyle = side === 'left' ? '#8ab8ff' : '#ff9c7a';
+  ctx.font = '800 30px Arial, sans-serif';
+  ctx.fillText('COUCH ARENA  ·  LIVE', w / 2, h * 0.77);
+
+  // Subtle LED pixel scanlines
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+  for (let y = 0; y < h; y += 6) ctx.fillRect(0, y, w, 2);
+
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** Broadcast monitor texture for ringside press & timekeeper laptops/monitors. */
+export function monitorFeedTexture(w = 256, h = 160): THREE.CanvasTexture {
+  const [c, ctx] = canvas(w, h);
+  ctx.fillStyle = '#09101c';
+  ctx.fillRect(0, 0, w, h);
+  // Top live bar
+  ctx.fillStyle = '#b31b34';
+  ctx.fillRect(10, 10, 44, 16);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 10px Arial, sans-serif';
+  ctx.fillText('LIVE', 18, 22);
+  ctx.fillStyle = '#a8c2e0';
+  ctx.fillText('RD 02 · 02:14', 64, 22);
+  // Mock broadcast preview box & telemetry bars
+  const preview = ctx.createLinearGradient(10, 34, 155, 118);
+  preview.addColorStop(0, '#1c345e');
+  preview.addColorStop(1, '#0b1426');
+  ctx.fillStyle = preview;
+  ctx.fillRect(10, 34, 146, 84);
+  ctx.strokeStyle = 'rgba(130, 175, 235, 0.4)';
+  ctx.strokeRect(10, 34, 146, 84);
+  // Right-side stat bars
+  for (let i = 0; i < 5; i++) {
+    const y = 38 + i * 16;
+    ctx.fillStyle = '#1b2840';
+    ctx.fillRect(166, y, 78, 8);
+    ctx.fillStyle = i % 2 === 0 ? '#5c9bff' : '#e05a68';
+    ctx.fillRect(166, y, 28 + ((i * 19) % 44), 8);
+  }
+  // Bottom ticker
+  ctx.fillStyle = '#121d30';
+  ctx.fillRect(10, 128, 236, 22);
+  ctx.fillStyle = '#e4cfa0';
+  ctx.font = '700 9px Arial, sans-serif';
+  ctx.fillText('VOLKOV 14-0   vs   REYES 12-1', 18, 142);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 
@@ -301,34 +568,53 @@ export function ropeSleeveTexture(base: string, ink: string): THREE.CanvasTextur
   const w = 1024;
   const h = 256;
   const [c, ctx] = canvas(w, h);
-  ctx.fillStyle = base;
+  // Subtle cylindrical shading & vinyl sheen variation
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, base);
+  grad.addColorStop(0.5, base);
+  grad.addColorStop(1, base);
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
+
+  // Subtle longitudinal stitched seam along the underside of the rope sleeve
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+  ctx.fillRect(0, h - 14, w, 6);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([10, 8]);
+  ctx.beginPath();
+  ctx.moveTo(0, h - 8);
+  ctx.lineTo(w, h - 8);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Crisp broadcast sponsor print (less stretched, slightly absorbed into vinyl)
+  ctx.save();
+  ctx.globalAlpha = 0.88;
   ctx.strokeStyle = ink;
   ctx.fillStyle = ink;
-  ctx.lineWidth = 8;
+  ctx.lineWidth = 5;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '900 62px Arial, sans-serif';
+  ctx.font = '900 44px Arial, sans-serif';
   for (const [x, name] of [
     [w * 0.25, 'VOLTWAVE'],
     [w * 0.75, 'KESTREL'],
   ] as const) {
-    const y = h / 2;
+    const y = h * 0.48;
     ctx.beginPath();
-    ctx.arc(x - 146, y, 38, 0, Math.PI * 2);
+    ctx.arc(x - 128, y, 26, 0, Math.PI * 2);
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(x - 146, y, 25, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(x - 164, y);
-    ctx.lineTo(x - 146, y - 17);
-    ctx.lineTo(x - 128, y);
-    ctx.lineTo(x - 146, y + 17);
+    ctx.moveTo(x - 142, y);
+    ctx.lineTo(x - 128, y - 12);
+    ctx.lineTo(x - 114, y);
+    ctx.lineTo(x - 128, y + 12);
     ctx.closePath();
     ctx.fill();
-    ctx.fillText(name, x + 42, y, 305);
+    ctx.fillText(name, x + 26, y, 240);
   }
+  ctx.restore();
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
@@ -342,18 +628,59 @@ export function turnbuckleTexture(text: string, bg: string, fg: string): THREE.C
   const [c, ctx] = canvas(w, h);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = 'rgba(7, 10, 18, 0.36)';
-  ctx.fillRect(0, h * 0.43, w, h * 0.14);
-  ctx.strokeStyle = 'rgba(238, 226, 197, 0.88)';
-  ctx.lineWidth = 5;
-  ctx.strokeRect(4, h * 0.43 + 2, w - 8, h * 0.14 - 4);
+
+  // Subtle horizontal padding creases & top/bottom compression shading
+  const shade = ctx.createLinearGradient(0, 0, 0, h);
+  shade.addColorStop(0, 'rgba(0,0,0,0.28)');
+  shade.addColorStop(0.08, 'rgba(0,0,0,0)');
+  shade.addColorStop(0.92, 'rgba(0,0,0,0)');
+  shade.addColorStop(1, 'rgba(0,0,0,0.32)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, w, h);
+
+  // Stitched vertical leather piping along left & right edges
+  for (const px of [12, w - 12]) {
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.32)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, h);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(px + (px < w / 2 ? 5 : -5), 0);
+    ctx.lineTo(px + (px < w / 2 ? 5 : -5), h);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Subtle horizontal compression folds at the 4 rope strap positions
+  for (const frac of [0.16, 0.39, 0.62, 0.85]) {
+    const fy = h * frac;
+    const fold = ctx.createLinearGradient(0, fy - 14, 0, fy + 14);
+    fold.addColorStop(0, 'rgba(0,0,0,0)');
+    fold.addColorStop(0.5, 'rgba(0,0,0,0.16)');
+    fold.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = fold;
+    ctx.fillRect(0, fy - 14, w, 28);
+  }
+
+  // Center championship badge panel
+  ctx.fillStyle = 'rgba(7, 10, 18, 0.48)';
+  ctx.fillRect(14, h * 0.42, w - 28, h * 0.16);
+  ctx.strokeStyle = 'rgba(232, 206, 146, 0.85)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(18, h * 0.42 + 4, w - 36, h * 0.16 - 8);
+
   const lines = text === 'ORBIT CHAMPIONSHIP' ? ['ORBIT', 'CHAMPIONSHIP'] : [text];
   ctx.fillStyle = fg;
-  ctx.font = `900 ${lines.length > 1 ? 29 : 39}px Arial, sans-serif`;
+  ctx.font = `900 ${lines.length > 1 ? 26 : 36}px Arial, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   lines.forEach((line, i) =>
-    ctx.fillText(line, w / 2, h * 0.5 + (i - (lines.length - 1) / 2) * 34, w * 0.91),
+    ctx.fillText(line, w / 2, h * 0.5 + (i - (lines.length - 1) / 2) * 32, w * 0.82),
   );
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;

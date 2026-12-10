@@ -35,9 +35,9 @@ import { ContactShadows } from './contact-shadows';
 import { Crowd, type RingsidePerson, type Stands } from './crowd';
 import {
   bannerTexture,
-  hazeSpriteTexture,
   ledPixelGridTexture,
   matTexture,
+  monitorFeedTexture,
   noiseNormalMap,
   photoTexture,
   portraitBackdropTexture,
@@ -45,6 +45,7 @@ import {
   ropeSleeveTexture,
   turnbuckleTexture,
 } from './textures';
+import { buildArenaBowl, buildWalkoutStage } from './arena-architecture';
 
 export const RING_HALF = 3.05;
 export const RING_FLOOR = 0;
@@ -57,7 +58,8 @@ const STANDS: Stands = {
   rows: 14,
   dist: (r) => 6.2 + r * 0.9,
   seat: (r) => -PLATFORM_H + 0.45 + r * 0.42,
-  blocksSlot: (x, _y, z) => x < -5.9 && x > -11.3 && Math.abs(z) < 2.2,
+  blocksSlot: (x, _y, z) =>
+    (x < -5.8 && x > -11.6 && Math.abs(z) < 2.35) || (x < -5.8 && x > -8.6 && Math.abs(z) < 5.75),
   extraSlots: 40,
 };
 
@@ -88,6 +90,8 @@ export class Arena {
   private readonly flashBurst = uniform(0);
   private readonly ledBoards: THREE.MeshBasicMaterial[] = [];
   private ledBoardTexture?: THREE.Texture;
+  private upperRibbonTexture?: THREE.Texture;
+  private readonly searchlights: THREE.Mesh[] = [];
   private readonly boardScreens: THREE.Mesh[] = [];
   private readonly boardPortraitMode = uniform(0);
   private readonly boardPortraitIndex = uniform(0);
@@ -145,13 +149,14 @@ export class Arena {
 
   constructor(private scene: THREE.Scene) {
     scene.add(this.group);
-    scene.background = new THREE.Color(0x020306);
-    scene.fog = new THREE.FogExp2(0x080913, 0.015);
+    scene.background = new THREE.Color(0x020308);
+    scene.fog = new THREE.FogExp2(0x05070e, 0.017);
     this.buildRing();
     this.buildCornerDressings();
     this.buildLights();
     this.buildSeatingAndCrowd();
     this.buildFloorAndScreens();
+    this.buildBowlEnclosure();
     this.buildWalkoutTunnel();
     this.buildPressRow();
     this.ringsidePeople.push(this.refereePerson);
@@ -160,15 +165,19 @@ export class Arena {
 
   loadEnvironment(renderer: THREE.WebGPURenderer): void {
     const studio = new THREE.Scene();
-    studio.background = new THREE.Color(0x161623);
+    studio.background = new THREE.Color(0x0a0d16);
     const panel = new THREE.PlaneGeometry(1, 1);
     const materials: THREE.Material[] = [];
-    for (const [x, y, z, width, height, tint, power] of [
-      [0, 4.8, 0.4, 5, 1.25, 0xffe4bd, 4],
-      [-3.2, 2.5, -2.8, 2, 3.3, 0x819dff, 2.4],
-      [3.2, 2.5, -2.8, 2, 3.3, 0xff916e, 2.1],
-      [0, 1.7, 4, 3.4, 1.7, 0xc8d7f8, 0.85],
-    ] as const) {
+    const addPanel = (
+      x: number,
+      y: number,
+      z: number,
+      width: number,
+      height: number,
+      tint: number,
+      power: number,
+      lookY = 0.4,
+    ) => {
       const material = new THREE.MeshBasicMaterial({
         color: new THREE.Color(tint).multiplyScalar(power),
         side: THREE.DoubleSide,
@@ -177,12 +186,34 @@ export class Arena {
       const mesh = new THREE.Mesh(panel, material);
       mesh.position.set(x, y, z);
       mesh.scale.set(width, height, 1);
-      mesh.lookAt(0, 0.4, 0);
+      mesh.lookAt(0, lookY, 0);
       studio.add(mesh);
-    }
+    };
+
+    // Overhead high-CRI broadcast light rig bank (matches the overhead truss layout for realistic skin/chrome IBL)
+    addPanel(0, 5.2, 0.3, 4.6, 1.35, 0xfff0dc, 4.6);
+    addPanel(-2.4, 5.0, -2.0, 2.0, 1.0, 0xffe8cc, 2.8);
+    addPanel(2.4, 5.0, -2.0, 2.0, 1.0, 0xffe8cc, 2.8);
+    addPanel(-2.4, 5.0, 2.0, 2.0, 1.0, 0xeaf2ff, 2.4);
+    addPanel(2.4, 5.0, 2.0, 2.0, 1.0, 0xeaf2ff, 2.4);
+
+    // Sculptural warm/cool broadcast rim reflections
+    addPanel(-4.2, 2.6, -3.4, 2.2, 3.4, 0x7ca6ff, 2.6);
+    addPanel(4.2, 2.6, -3.4, 2.2, 3.4, 0xff9a74, 2.3);
+    addPanel(0, 1.8, 4.6, 3.6, 1.6, 0xc4d8fa, 0.75);
+
+    // 360° upper-bowl LED ribbon & stage accents (subtle metallic/sweat specular glints)
+    addPanel(0, 2.2, -7.5, 9.0, 0.38, 0xf2c982, 0.85, 2.2);
+    addPanel(0, 2.2, 7.5, 9.0, 0.38, 0xff4662, 0.7, 2.2);
+    addPanel(-7.5, 2.2, 0, 9.0, 0.38, 0x5c96ff, 0.85, 2.2);
+    addPanel(7.5, 2.2, 0, 9.0, 0.38, 0xf2c982, 0.75, 2.2);
+
+    // Subtle blue canvas floor bounce from underneath
+    addPanel(0, -3.2, 0, 5.2, 5.2, 0x2a528c, 0.65, 1.0);
+
     const pmrem = new THREE.PMREMGenerator(renderer);
-    this.scene.environment = pmrem.fromScene(studio, 0.035, 0.1, 20, { size: 128 }).texture;
-    this.scene.environmentIntensity = 0.27;
+    this.scene.environment = pmrem.fromScene(studio, 0.032, 0.1, 24, { size: 256 }).texture;
+    this.scene.environmentIntensity = 0.24;
     pmrem.dispose();
     panel.dispose();
     for (const material of materials) material.dispose();
@@ -442,31 +473,31 @@ export class Arena {
     top.receiveShadow = true;
     g.add(top);
 
-    // Apron skirt with banners.
+    // Apron skirt with realistic taut vinyl banners (lit by arena lights, not self-glowing).
     const apronMat = (text: string, tint: number) => {
-      const map = bannerTexture(text, '#131a33', '#e8e2d0', 1536, 192);
+      const map = bannerTexture(text, '#10172b', '#ebe4d2', 1536, 192);
       return new THREE.MeshPhysicalMaterial({
         map,
         emissiveMap: map,
         emissive: tint,
-        emissiveIntensity: 0.7,
-        roughness: 0.75,
+        emissiveIntensity: 0.08,
+        roughness: 0.68,
         roughnessMap: photoTexture('crepe_satin_rough', false, 3),
         normalMap: photoTexture('crepe_satin_nor_gl', false, 3),
-        normalScale: new THREE.Vector2(0.4, 0.4),
-        sheen: 0.5,
-        sheenRoughness: 0.4,
-        sheenColor: new THREE.Color(0x4a5580),
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        sheen: 0.45,
+        sheenRoughness: 0.45,
+        sheenColor: new THREE.Color(0x3a486e),
       });
     };
     const sides = [
       'COUCH ARENA|WEBCAM BOXING',
-      'ROUND ONE|FIGHT NIGHT',
-      'COUCH ARENA|NO CONTROLLER',
-      'JAB|CROSS|HOOK|UPPERCUT',
+      'WORLD CHAMPIONSHIP|FIGHT NIGHT',
+      'COUCH ARENA|FIGHT NIGHT',
+      'CHAMPIONSHIP BOXING|LIVE',
     ];
     for (let i = 0; i < 4; i++) {
-      const hue = i % 2 === 0 ? 0xe87e52 : 0x659cff;
+      const hue = i % 2 === 0 ? 0xe59058 : 0x5d94f5;
       const skirt = new THREE.Mesh(
         new THREE.PlaneGeometry(S * 2 + 0.7, PLATFORM_H),
         apronMat(sides[i]!, hue),
@@ -477,11 +508,12 @@ export class Arena {
       skirt.receiveShadow = true;
       g.add(skirt);
       const light = new THREE.Mesh(
-        new THREE.BoxGeometry(S * 2 + 0.62, 0.019, 0.025),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(hue).multiplyScalar(2.4) }),
+        new THREE.BoxGeometry(S * 2 + 0.62, 0.014, 0.022),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(hue).multiplyScalar(1.85) }),
       );
-      light.position.set(Math.sin(a) * (S + 0.367), -PLATFORM_H + 0.035, Math.cos(a) * (S + 0.367));
+      light.position.set(Math.sin(a) * (S + 0.365), -PLATFORM_H + 0.028, Math.cos(a) * (S + 0.365));
       light.rotation.y = a;
+      this.emitters.push(light);
       g.add(light);
 
       const reflection = new THREE.MeshBasicNodeMaterial({
@@ -495,16 +527,86 @@ export class Arena {
       const streak = hash(floor(st.x.mul(162)))
         .mul(0.24)
         .add(0.76);
-      reflection.opacityNode = st.y.pow(3.8).mul(along).mul(streak).mul(0.24);
-      const spill = new THREE.Mesh(new THREE.PlaneGeometry(S * 2 + 0.68, 1.65), reflection);
-      const distance = S + 0.36 + 1.65 / 2;
+      reflection.opacityNode = st.y.pow(4.2).mul(along).mul(streak).mul(0.18);
+      const spill = new THREE.Mesh(new THREE.PlaneGeometry(S * 2 + 0.68, 1.55), reflection);
+      const distance = S + 0.36 + 1.55 / 2;
       spill.position.set(Math.sin(a) * distance, -PLATFORM_H - 0.095, Math.cos(a) * distance);
       spill.rotation.set(-Math.PI / 2, 0, a, 'YXZ');
       this.floorReflections.add(spill);
     }
 
-    // Corner posts + turnbuckle pads.
-    const chrome = new THREE.MeshStandardMaterial({ color: 0xd8dce4, metalness: 1, roughness: 0.18 });
+    // Structural black corner apron gussets + folding metal ring staircases at the two neutral corners.
+    const stairParts: THREE.BufferGeometry[] = [];
+    const stairRailParts: THREE.BufferGeometry[] = [];
+    const apronEdge = S + 0.352;
+    for (const [sx, sz] of [
+      [1, 1],
+      [-1, 1],
+      [-1, -1],
+      [1, -1],
+    ] as const) {
+      stairParts.push(
+        new THREE.BoxGeometry(0.08, PLATFORM_H + 0.04, 0.08).translate(
+          sx * apronEdge,
+          -PLATFORM_H / 2 - 0.08,
+          sz * apronEdge,
+        ),
+      );
+    }
+    const floorY = -PLATFORM_H - 0.1;
+    // Two neutral-corner ring staircases
+    for (const [dirX, offsetZ] of [
+      [-1, S - 0.58],
+      [1, -S + 0.58],
+    ] as const) {
+      const baseX = dirX * (S + 0.36);
+      for (let stepIdx = 0; stepIdx < 4; stepIdx++) {
+        const stepY = floorY + 0.14 + stepIdx * 0.255;
+        const stepX = baseX + dirX * (0.98 - stepIdx * 0.26);
+        stairParts.push(new THREE.BoxGeometry(0.28, 0.045, 0.72).translate(stepX, stepY, offsetZ));
+      }
+      // Side stringers & tubular steel handrails
+      for (const sideZ of [-0.36, 0.36]) {
+        const zPos = offsetZ + sideZ;
+        const s0 = new THREE.Vector3(baseX + dirX * 1.12, floorY + 0.04, zPos);
+        const s1 = new THREE.Vector3(baseX + dirX * 0.04, floorY + 1.08, zPos);
+        const d = s1.clone().sub(s0);
+        const stringer = new THREE.BoxGeometry(0.045, d.length(), 0.035);
+        stringer.applyQuaternion(
+          new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()),
+        );
+        stringer.translate((s0.x + s1.x) / 2, (s0.y + s1.y) / 2, zPos);
+        stairParts.push(stringer);
+        // Handrail posts & sloped top rail
+        stairRailParts.push(
+          new THREE.CylinderGeometry(0.016, 0.016, 0.72, 8).translate(s0.x, s0.y + 0.36, zPos),
+          new THREE.CylinderGeometry(0.016, 0.016, 0.72, 8).translate(s1.x, s1.y + 0.36, zPos),
+        );
+        const rail = new THREE.CylinderGeometry(0.017, 0.017, d.length(), 8);
+        rail.applyQuaternion(
+          new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()),
+        );
+        rail.translate((s0.x + s1.x) / 2, (s0.y + s1.y) / 2 + 0.72, zPos);
+        stairRailParts.push(rail);
+      }
+    }
+    const stairMesh = new THREE.Mesh(
+      mergeGeometries(stairParts)!,
+      new THREE.MeshStandardMaterial({ color: 0x161922, metalness: 0.72, roughness: 0.44 }),
+    );
+    stairMesh.castShadow = true;
+    stairMesh.receiveShadow = true;
+    g.add(stairMesh);
+    for (const part of stairParts) part.dispose();
+
+    const chrome = new THREE.MeshStandardMaterial({ color: 0xd0d6e0, metalness: 0.96, roughness: 0.16 });
+    const darkSteel = new THREE.MeshStandardMaterial({ color: 0x262a34, metalness: 0.86, roughness: 0.32 });
+    const stairRailMesh = new THREE.Mesh(mergeGeometries(stairRailParts)!, chrome);
+    stairRailMesh.castShadow = true;
+    g.add(stairRailMesh);
+    for (const part of stairRailParts) part.dispose();
+
+    // Corner posts + flanged bolted bases + real steel turnbuckle tensioner hardware + stitched pads.
     const padColors = [0xb3122a, 0xf2f2f2, 0x1b3fa6, 0xf2f2f2];
     const padLogos = ['VOLTWAVE', 'NORDKAP', 'KESTREL', 'ORBIT CHAMPIONSHIP'];
     const corners: THREE.Vector3[] = [
@@ -513,12 +615,55 @@ export class Arena {
       new THREE.Vector3(-S, 0, -S),
       new THREE.Vector3(S, 0, -S),
     ];
-    const post = new THREE.CylinderGeometry(0.055, 0.065, 1.65, 32);
+    const post = new THREE.CylinderGeometry(0.056, 0.064, 1.66, 32);
+    const hardwareChrome: THREE.BufferGeometry[] = [];
+    const hardwareDark: THREE.BufferGeometry[] = [];
     corners.forEach((c, i) => {
+      const px = c.x * 1.045;
+      const pz = c.z * 1.045;
       const p = new THREE.Mesh(post, chrome);
-      p.position.set(c.x * 1.03, 0.82, c.z * 1.03);
+      p.position.set(px, 0.83, pz);
       p.castShadow = true;
       g.add(p);
+
+      // Machined dome cap + bolted flange base plate
+      hardwareChrome.push(
+        new THREE.SphereGeometry(0.057, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2).translate(px, 1.66, pz),
+      );
+      hardwareDark.push(new THREE.CylinderGeometry(0.115, 0.125, 0.032, 20).translate(px, 0.016, pz));
+      for (let b = 0; b < 4; b++) {
+        const ba = (b * Math.PI) / 2 + Math.PI / 4;
+        hardwareChrome.push(
+          new THREE.CylinderGeometry(0.01, 0.01, 0.044, 6).translate(
+            px + Math.cos(ba) * 0.09,
+            0.022,
+            pz + Math.sin(ba) * 0.09,
+          ),
+        );
+      }
+
+      // Welded rope collar rings & real steel turnbuckle tensioners at all 4 rope heights
+      const inward = new THREE.Vector3(-c.x, 0, -c.z).normalize();
+      const tbQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), inward);
+      for (const h of ROPE_HEIGHTS) {
+        // Post collar ring
+        hardwareDark.push(new THREE.CylinderGeometry(0.072, 0.072, 0.036, 18).translate(px, h, pz));
+        // Threaded eye-bolt & turnbuckle tensioner barrel linking post to corner pad/rope
+        const rodStart = new THREE.Vector3(px, h, pz).addScaledVector(inward, 0.06);
+        const rodEnd = new THREE.Vector3(c.x * 0.985, h, c.z * 0.985);
+        const rodLen = rodStart.distanceTo(rodEnd);
+        const rodMid = rodStart.clone().lerp(rodEnd, 0.5);
+        const rod = new THREE.CylinderGeometry(0.01, 0.01, rodLen, 8);
+        rod.applyQuaternion(tbQuat);
+        rod.translate(rodMid.x, rodMid.y, rodMid.z);
+        hardwareChrome.push(rod);
+
+        const barrel = new THREE.CylinderGeometry(0.022, 0.022, Math.min(0.14, rodLen * 0.6), 8);
+        barrel.applyQuaternion(tbQuat);
+        barrel.translate(rodMid.x, rodMid.y, rodMid.z);
+        hardwareDark.push(barrel);
+      }
+
       const padColor = padColors[(i + 2) % 4]!;
       const padMat = new THREE.MeshPhysicalMaterial({
         color: 0xffffff,
@@ -527,19 +672,28 @@ export class Arena {
           `#${padColor.toString(16).padStart(6, '0')}`,
           padColor === 0xf2f2f2 ? '#171923' : '#fff7e7',
         ),
-        roughness: 0.55,
+        roughness: 0.5,
         roughnessMap: photoTexture('leather_red_02_rough'),
         normalMap: photoTexture('leather_red_02_nor_gl'),
-        normalScale: new THREE.Vector2(0.6, 0.6),
-        clearcoat: 0.8,
-        clearcoatRoughness: 0.25,
+        normalScale: new THREE.Vector2(0.65, 0.65),
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.28,
       });
-      const pad = new THREE.Mesh(new RoundedBoxGeometry(0.2, 1.1, 0.2, 5, 0.07), padMat);
-      pad.position.set(c.x * 0.995, 0.93, c.z * 0.995);
+      const pad = new THREE.Mesh(new RoundedBoxGeometry(0.21, 1.12, 0.21, 5, 0.072), padMat);
+      pad.position.set(c.x * 0.992, 0.93, c.z * 0.992);
       pad.rotation.y = Math.atan2(c.x, c.z);
       pad.castShadow = true;
+      pad.receiveShadow = true;
       g.add(pad);
     });
+    const hwChromeMesh = new THREE.Mesh(mergeGeometries(hardwareChrome)!, chrome);
+    hwChromeMesh.castShadow = true;
+    g.add(hwChromeMesh);
+    for (const part of hardwareChrome) part.dispose();
+    const hwDarkMesh = new THREE.Mesh(mergeGeometries(hardwareDark)!, darkSteel);
+    hwDarkMesh.castShadow = true;
+    g.add(hwDarkMesh);
+    for (const part of hardwareDark) part.dispose();
 
     // Ropes: slightly sagging tubes in printed, faux-leather sleeves.
     const ropeLength = RING_HALF * 2 * 0.985;
@@ -553,15 +707,16 @@ export class Arena {
       return new THREE.MeshPhysicalMaterial({
         color: 0xffffff,
         map,
-        roughness: 0.62,
+        roughness: 0.56,
         roughnessMap: photoTexture('fabric_leather_02_rough', false, [36, 1]),
         normalMap: photoTexture('fabric_leather_02_nor_gl', false, [36, 1]),
         normalScale: new THREE.Vector2(0.7, 0.7),
-        clearcoat: 0.7,
-        clearcoatRoughness: 0.3,
+        clearcoat: 0.68,
+        clearcoatRoughness: 0.32,
       });
     });
     const ties: THREE.BufferGeometry[] = [];
+    const tieRivets: THREE.BufferGeometry[] = [];
     for (let side = 0; side < 4; side++) {
       const a = corners[side]!;
       const b = corners[(side + 1) % 4]!;
@@ -580,48 +735,80 @@ export class Arena {
         rope.castShadow = true;
         g.add(rope);
       });
+      // Realistic stitched canvas rope spacer straps with wrap-around loop cuffs at each rope
       for (const t of [1 / 3, 2 / 3]) {
-        const center = a.clone().lerp(b, t).multiplyScalar(0.985);
+        const baseCenter = a.clone().lerp(b, t).multiplyScalar(0.985);
+        const sag = Math.sin(t * Math.PI) * 0.035;
         const up = new THREE.Vector3(0, 1, 0);
         const outward = new THREE.Vector3().crossVectors(up, b.clone().sub(a)).normalize();
         const across = new THREE.Vector3().crossVectors(up, outward).normalize();
         const rotation = new THREE.Quaternion().setFromRotationMatrix(
           new THREE.Matrix4().makeBasis(across, up, outward),
         );
-        center.addScaledVector(outward, ROPE_RADIUS + 0.002);
-        center.y = (ROPE_HEIGHTS[0]! + ROPE_HEIGHTS[3]!) / 2 - Math.sin(t * Math.PI) * 0.035;
-        const tie = new THREE.BoxGeometry(0.04, ROPE_HEIGHTS[3]! - ROPE_HEIGHTS[0]! + ROPE_RADIUS * 2, 0.012);
+        // Vertical tensioned canvas webbing between the ropes
+        const strapCenter = baseCenter.clone().addScaledVector(outward, ROPE_RADIUS * 0.15);
+        strapCenter.y = (ROPE_HEIGHTS[0]! + ROPE_HEIGHTS[3]!) / 2 - sag;
+        const strap = new THREE.BoxGeometry(0.036, ROPE_HEIGHTS[3]! - ROPE_HEIGHTS[0]!, 0.01);
         ties.push(
-          tie.applyMatrix4(new THREE.Matrix4().compose(center, rotation, new THREE.Vector3(1, 1, 1))),
+          strap.applyMatrix4(new THREE.Matrix4().compose(strapCenter, rotation, new THREE.Vector3(1, 1, 1))),
         );
+        // Individual wrap-around cuffs hugging each of the 4 ropes + tiny grommet rivets
+        for (const h of ROPE_HEIGHTS) {
+          const cuffPos = baseCenter.clone();
+          cuffPos.y = h - sag;
+          const cuff = new THREE.CylinderGeometry(ROPE_RADIUS + 0.006, ROPE_RADIUS + 0.006, 0.044, 14);
+          cuff.rotateZ(Math.PI / 2);
+          ties.push(
+            cuff.applyMatrix4(new THREE.Matrix4().compose(cuffPos, rotation, new THREE.Vector3(1, 1, 1))),
+          );
+          const rivetPos = cuffPos.clone().addScaledVector(outward, ROPE_RADIUS + 0.007);
+          const rivet = new THREE.CylinderGeometry(0.005, 0.005, 0.004, 8);
+          rivet.rotateX(Math.PI / 2);
+          tieRivets.push(
+            rivet.applyMatrix4(new THREE.Matrix4().compose(rivetPos, rotation, new THREE.Vector3(1, 1, 1))),
+          );
+        }
       }
     }
     const tieGeometry = mergeGeometries(ties, false);
     for (const tie of ties) tie.dispose();
     if (tieGeometry) {
       const tieMaterial = new THREE.MeshStandardMaterial({
-        color: 0x172036,
-        roughness: 0.96,
+        color: 0xded9cc,
+        roughness: 0.92,
         roughnessMap: photoTexture('rough_linen_rough', false, [1, 5]),
         normalMap: photoTexture('rough_linen_nor_gl', false, [1, 5]),
-        normalScale: new THREE.Vector2(0.5, 0.5),
+        normalScale: new THREE.Vector2(0.55, 0.55),
       });
       const tieMesh = new THREE.Mesh(tieGeometry, tieMaterial);
       tieMesh.castShadow = true;
       tieMesh.receiveShadow = true;
       g.add(tieMesh);
     }
+    const rivetGeo = mergeGeometries(tieRivets, false);
+    for (const rivet of tieRivets) rivet.dispose();
+    if (rivetGeo) g.add(new THREE.Mesh(rivetGeo, chrome));
   }
 
   private buildCornerDressings(): void {
     const floorY = -PLATFORM_H - 0.1;
     const seatMaterials = [
-      new THREE.MeshStandardMaterial({ color: 0x1b3fa6, roughness: 0.76 }),
-      new THREE.MeshStandardMaterial({ color: 0xb3122a, roughness: 0.76 }),
+      new THREE.MeshPhysicalMaterial({
+        color: 0x1b3fa6,
+        roughness: 0.48,
+        clearcoat: 0.45,
+        clearcoatRoughness: 0.34,
+      }),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xb3122a,
+        roughness: 0.48,
+        clearcoat: 0.45,
+        clearcoatRoughness: 0.34,
+      }),
     ];
-    const metal = new THREE.MeshStandardMaterial({ color: 0x9ba3ae, metalness: 0.82, roughness: 0.28 });
-    const waterBucket = new THREE.MeshStandardMaterial({ color: 0x344556, metalness: 0.46, roughness: 0.48 });
-    const spitBucket = new THREE.MeshStandardMaterial({ color: 0xb9b7ae, metalness: 0.34, roughness: 0.48 });
+    const metal = new THREE.MeshStandardMaterial({ color: 0xc2c8d4, metalness: 0.9, roughness: 0.22 });
+    const waterBucket = new THREE.MeshStandardMaterial({ color: 0xbcc4cf, metalness: 0.86, roughness: 0.24 });
+    const spitBucket = new THREE.MeshStandardMaterial({ color: 0x2a2f3a, metalness: 0.55, roughness: 0.38 });
     const inside = new THREE.MeshStandardMaterial({ color: 0x11151c, roughness: 0.92 });
     const bottle = new THREE.MeshPhysicalMaterial({
       color: 0x9fc8c0,
@@ -868,7 +1055,7 @@ export class Arena {
       if (geometry) {
         const mesh = new THREE.Mesh(geometry, material);
         mesh.castShadow =
-          material === metal || seatMaterials.includes(material as THREE.MeshStandardMaterial);
+          material === metal || seatMaterials.includes(material as THREE.MeshPhysicalMaterial);
         mesh.receiveShadow = true;
         this.group.add(mesh);
       }
@@ -877,9 +1064,21 @@ export class Arena {
   }
 
   private buildPressRow(): void {
-    const fabric = new THREE.MeshStandardMaterial({ color: 0x242735, roughness: 0.91 });
-    const equipment = new THREE.MeshStandardMaterial({ color: 0x141622, roughness: 0.55, metalness: 0.45 });
-    const screens = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x679bc7).multiplyScalar(1.6) });
+    const fabric = new THREE.MeshPhysicalMaterial({
+      color: 0x161924,
+      roughness: 0.88,
+      sheen: 0.35,
+      sheenRoughness: 0.55,
+      sheenColor: new THREE.Color(0x2c3448),
+    });
+    const equipment = new THREE.MeshStandardMaterial({ color: 0x12151f, roughness: 0.42, metalness: 0.62 });
+    const brass = new THREE.MeshStandardMaterial({ color: 0xd9b35c, roughness: 0.22, metalness: 0.92 });
+    const tallyMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff2c38).multiplyScalar(2.6) });
+    const monitorTex = monitorFeedTexture();
+    const screens = new THREE.MeshBasicMaterial({
+      map: monitorTex,
+      color: new THREE.Color(1.25, 1.28, 1.32),
+    });
     const table = new THREE.Group();
     const boxes = (material: THREE.Material, parts: [number, number, number, number, number, number][]) => {
       const geometries = parts.map(([w, h, d, x, y, z]) => new THREE.BoxGeometry(w, h, d).translate(x, y, z));
@@ -887,23 +1086,47 @@ export class Arena {
       for (const geometry of geometries) geometry.dispose();
     };
     boxes(fabric, [
-      [2.28, 0.09, 0.67, 0, 0.76, 0],
-      [2.2, 0.59, 0.03, 0, 0.46, -0.32],
-      [0.05, 0.74, 0.57, -1.05, 0.37, 0],
-      [0.05, 0.74, 0.57, 1.05, 0.37, 0],
+      [2.32, 0.08, 0.68, 0, 0.76, 0],
+      [2.26, 0.72, 0.04, 0, 0.38, -0.32],
+      [0.05, 0.74, 0.62, -1.11, 0.37, 0],
+      [0.05, 0.74, 0.62, 1.11, 0.37, 0],
       [0.38, 0.07, 0.36, -0.69, 0.37, 0.67],
       [0.38, 0.07, 0.36, 0.65, 0.37, 0.67],
       [0.38, 0.38, 0.04, -0.69, 0.58, 0.83],
       [0.38, 0.38, 0.04, 0.65, 0.58, 0.83],
     ]);
+    // Dual broadcast monitors, gooseneck mics, and tripod camera body
     boxes(equipment, [
-      [0.44, 0.28, 0.045, -0.33, 0.93, -0.05],
-      [0.41, 0.035, 0.27, -0.33, 0.824, 0.06],
-      [0.22, 0.15, 0.23, 0.62, 1.091, 0.32],
-      [0.13, 0.13, 0.22, 0.62, 1.091, 0.13],
-      [0.045, 0.17, 0.045, 0.62, 0.92, 0.35],
+      [0.44, 0.28, 0.04, -0.45, 0.94, -0.05],
+      [0.41, 0.03, 0.25, -0.45, 0.815, 0.06],
+      [0.44, 0.28, 0.04, 0.14, 0.94, -0.05],
+      [0.41, 0.03, 0.25, 0.14, 0.815, 0.06],
+      // Broadcast camera head + lens hood + pedestal
+      [0.24, 0.16, 0.25, 0.72, 1.11, 0.3],
+      [0.14, 0.14, 0.26, 0.72, 1.11, 0.1],
+      [0.05, 0.2, 0.05, 0.72, 0.92, 0.34],
+      // Gooseneck mic bases
+      [0.08, 0.025, 0.08, -0.85, 0.81, -0.02],
+      [0.015, 0.24, 0.015, -0.85, 0.94, -0.04],
     ]);
-    boxes(screens, [[0.39, 0.23, 0.005, -0.33, 0.93, -0.023]]);
+    // Live broadcast telemetry screens (both monitors)
+    const screenGeos = [
+      new THREE.PlaneGeometry(0.4, 0.24).translate(-0.45, 0.94, -0.028),
+      new THREE.PlaneGeometry(0.4, 0.24).translate(0.14, 0.94, -0.028),
+    ];
+    table.add(new THREE.Mesh(mergeGeometries(screenGeos)!, screens));
+    for (const g of screenGeos) g.dispose();
+    // Red broadcast camera tally light
+    const tally = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.022, 0.022), tallyMat);
+    tally.position.set(0.72, 1.2, 0.22);
+    table.add(tally);
+    // Classic brass timekeeper ring bell on a dark wood plinth
+    const bellParts = [
+      new THREE.SphereGeometry(0.105, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2).translate(-0.92, 0.825, 0.08),
+      new THREE.CylinderGeometry(0.016, 0.016, 0.035, 10).translate(-0.92, 0.935, 0.08),
+    ];
+    table.add(new THREE.Mesh(mergeGeometries(bellParts)!, brass));
+    for (const bp of bellParts) bp.dispose();
     for (const side of [0, 1, 2, 3]) {
       const desk = table.clone();
       const angle = side * Math.PI * 0.5;
@@ -975,15 +1198,14 @@ export class Arena {
 
   private buildLights(): void {
     const s = this.scene;
-    s.add(new THREE.HemisphereLight(0x7080a0, 0x100808, 0.06));
+    // Deep moody arena ambient fill so the ring blazes while the crowd recedes into rich darkness.
+    s.add(new THREE.HemisphereLight(0x283452, 0x07060b, 0.035));
 
-    // Light rig: truss square over the ring.
+    // Light rig: dark anodized structural steel box truss over the ring (catches specular highlights).
     const trussMat = new THREE.MeshStandardMaterial({
-      color: 0x624337,
-      emissive: 0x50200c,
-      emissiveIntensity: 0.45,
-      metalness: 0.5,
-      roughness: 0.55,
+      color: 0x1b1f29,
+      metalness: 0.85,
+      roughness: 0.34,
     });
     const truss: THREE.BufferGeometry[] = [];
     const bulbs: THREE.BufferGeometry[] = [];
@@ -1001,29 +1223,40 @@ export class Arena {
       const matrix = new THREE.Matrix4()
         .makeRotationY(a)
         .setPosition(Math.sin(a) * 3.55, 6.35, Math.cos(a) * 3.55);
-      for (const z of [-0.15, 0.15]) {
-        for (const y of [-0.21, 0.21]) {
-          truss.push(new THREE.BoxGeometry(7.3, 0.065, 0.065).translate(0, y, z).applyMatrix4(matrix));
+      for (const z of [-0.17, 0.17]) {
+        for (const y of [-0.22, 0.22]) {
+          truss.push(new THREE.BoxGeometry(7.45, 0.068, 0.068).translate(0, y, z).applyMatrix4(matrix));
         }
         for (let n = 0; n < 14; n++) {
           const x = -3.55 + n * 0.51;
-          const y = n % 2 ? -0.2 : 0.2;
+          const y = n % 2 ? -0.21 : 0.21;
           truss.push(
-            rail(new THREE.Vector3(x, y, z), new THREE.Vector3(x + 0.51, -y, z), 0.037).applyMatrix4(matrix),
+            rail(new THREE.Vector3(x, y, z), new THREE.Vector3(x + 0.51, -y, z), 0.036).applyMatrix4(matrix),
           );
           if (z > 0 && n % 2 === 0) {
+            // Overhead high-CRI LED broadcast light bar modules mounted under the truss
+            truss.push(
+              new THREE.BoxGeometry(0.32, 0.08, 0.14).translate(x + 0.255, -0.26, 0).applyMatrix4(matrix),
+            );
             bulbs.push(
-              new THREE.BoxGeometry(0.24, 0.054, 0.059).translate(x + 0.255, -0.24, z).applyMatrix4(matrix),
+              new THREE.BoxGeometry(0.26, 0.025, 0.09).translate(x + 0.255, -0.305, 0).applyMatrix4(matrix),
             );
           }
         }
       }
     }
+    // Internal diagonal overhead truss cross-beams supporting the center spotlights
+    for (const [x0, z0, x1, z1] of [
+      [-3.5, 0, 3.5, 0],
+      [0, -3.5, 0, 3.5],
+    ] as const) {
+      truss.push(rail(new THREE.Vector3(x0, 6.35, z0), new THREE.Vector3(x1, 6.35, z1), 0.1));
+    }
     s.add(new THREE.Mesh(mergeGeometries(truss)!, trussMat));
     const bulbMesh = new THREE.Mesh(
       mergeGeometries(bulbs)!,
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0xffa859).multiplyScalar(2.8),
+        color: new THREE.Color(0xfff1dc).multiplyScalar(3.2),
       }),
     );
     this.emitters.push(bulbMesh);
@@ -1037,45 +1270,45 @@ export class Arena {
       side: THREE.DoubleSide,
     });
     coneMat.blending = THREE.AdditiveBlending;
-    // Fade toward cone edges (fresnel on view angle) and toward the floor; a tight core keeps the beams
-    // from veiling the crowd behind them.
+    // Smooth Fresnel edge falloff & vertical attenuation so beams read as crisp atmospheric shafts.
     const viewDir = cameraPosition.sub(positionWorld).normalize();
-    const edge = normalWorld.dot(viewDir).abs().pow(4);
+    const edge = normalWorld.dot(viewDir).abs().pow(3.6);
     const along = uv().y;
-    coneMat.colorNode = color(0xfff1d8);
-    coneMat.opacityNode = edge.mul(along.pow(1.4)).mul(0.03);
+    coneMat.colorNode = color(0xfff4e2);
+    coneMat.opacityNode = edge.mul(along.pow(1.45)).mul(0.038);
 
-    const fixtureGeo = new THREE.CylinderGeometry(0.16, 0.22, 0.34, 24);
-    const fixtureMat = new THREE.MeshStandardMaterial({ color: 0x0c0c10, metalness: 0.8, roughness: 0.4 });
-    const lensMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff0d0).multiplyScalar(3.5) });
+    const fixtureGeo = new THREE.CylinderGeometry(0.16, 0.24, 0.38, 24);
+    const fixtureMat = new THREE.MeshStandardMaterial({ color: 0x0d1016, metalness: 0.85, roughness: 0.34 });
+    const lensMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff5e4).multiplyScalar(4.2) });
 
+    // Tighter, higher-contrast broadcast overhead spotlight array focused strictly on the ring canvas.
     const spots: Array<[number, number, number, boolean]> = [
-      [0, 6.0, 0.6, true],
-      [2.2, 6.0, 2.2, false],
-      [-2.2, 6.0, 2.2, false],
-      [2.2, 6.0, -2.2, false],
-      [-2.2, 6.0, -2.2, true],
+      [0, 6.0, 0.55, true],
+      [2.1, 6.0, 2.1, false],
+      [-2.1, 6.0, 2.1, false],
+      [2.1, 6.0, -2.1, false],
+      [-2.1, 6.0, -2.1, true],
     ];
     for (const [x, y, z, shadow] of spots) {
-      const L = new THREE.SpotLight(0xfff0dc, shadow ? 172 : 46, 16, 0.5, 0.65, 1.6);
+      const L = new THREE.SpotLight(0xfff5e8, shadow ? 225 : 58, 13.5, 0.44, 0.52, 1.85);
       L.position.set(x, y, z);
-      L.target.position.set(x * 0.25, 0, z * 0.25);
+      L.target.position.set(x * 0.22, 0, z * 0.22);
       if (shadow) {
         L.castShadow = true;
         L.shadow.mapSize.set(2048, 2048);
-        L.shadow.bias = -0.0002;
-        L.shadow.normalBias = 0.02;
-        L.shadow.radius = 5;
-        L.shadow.camera.near = 2;
-        L.shadow.camera.far = 12;
+        L.shadow.bias = -0.00018;
+        L.shadow.normalBias = 0.018;
+        L.shadow.radius = 3.5;
+        L.shadow.camera.near = 2.6;
+        L.shadow.camera.far = 10.5;
         this.keyLights.push(L);
       }
       s.add(L, L.target);
       const f = new THREE.Mesh(fixtureGeo, fixtureMat);
       f.position.set(x, y + 0.05, z);
       s.add(f);
-      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.15, 24), lensMat);
-      lens.position.set(x, y - 0.121, z);
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.16, 24), lensMat);
+      lens.position.set(x, y - 0.141, z);
       lens.rotation.x = Math.PI / 2;
       this.emitters.push(lens);
       s.add(lens);
@@ -1083,7 +1316,7 @@ export class Arena {
       const dir = L.target.position.clone().sub(L.position);
       const len = dir.length();
       const cone = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, Math.tan(0.5) * len * 0.9, len, 32, 1, true),
+        new THREE.CylinderGeometry(0.15, Math.tan(0.44) * len * 0.88, len, 32, 1, true),
         coneMat,
       );
       cone.position.copy(L.position).addScaledVector(dir, 0.5);
@@ -1093,13 +1326,13 @@ export class Arena {
       s.add(cone);
     }
 
-    // Cool rim lights from the stands to separate fighters from the background.
-    const rimA = new THREE.SpotLight(0x839eff, 125, 20, 0.6, 0.9, 1.5);
-    rimA.position.set(-7, 4, -6);
-    rimA.target.position.set(0, 1.4, 0);
-    const rimB = new THREE.SpotLight(0xff967b, 104, 20, 0.6, 0.9, 1.5);
-    rimB.position.set(7, 4, -6);
-    rimB.target.position.set(0, 1.4, 0);
+    // Tighter sculptural rim lights to carve fighters out from the dark arena without washing out the crowd.
+    const rimA = new THREE.SpotLight(0x7ca4ff, 155, 15.5, 0.44, 0.72, 1.85);
+    rimA.position.set(-6.4, 3.9, -5.6);
+    rimA.target.position.set(0, 1.35, 0);
+    const rimB = new THREE.SpotLight(0xffa474, 128, 15.5, 0.44, 0.72, 1.85);
+    rimB.position.set(6.4, 3.9, -5.6);
+    rimB.target.position.set(0, 1.35, 0);
     s.add(rimA, rimA.target, rimB, rimB.target);
   }
 
@@ -1171,11 +1404,12 @@ export class Arena {
     // Polished arena concrete: photo-scanned albedo/normal/roughness, darkened so spill light pools on it.
     const floorMat = new THREE.MeshStandardNodeMaterial({
       map: photoTexture('hangar_concrete_floor_diff', true, 7),
-      color: 0x5a5a60,
-      roughness: 0.75,
+      color: 0x4c4e58,
+      roughness: 0.62,
       roughnessMap: photoTexture('hangar_concrete_floor_rough', false, 7),
       normalMap: photoTexture('hangar_concrete_floor_nor_gl', false, 7),
-      metalness: 0,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      metalness: 0.06,
     });
     this.outsideMaterials.push(floorMat);
     const fl = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), floorMat);
@@ -1208,114 +1442,49 @@ export class Arena {
     ledMat.dispose();
   }
 
+  private buildBowlEnclosure(): void {
+    const bowl = buildArenaBowl(PLATFORM_H, this.outsideMaterials, this.emitters);
+    this.upperRibbonTexture = bowl.upperRibbonTexture;
+    this.searchlights.push(...bowl.searchlights);
+    freezeStaticTransforms(bowl.group);
+    this.group.add(bowl.group);
+    this.tieredArenaGroups.push(bowl.group);
+  }
+
   private buildWalkoutTunnel(): void {
-    const tunnel = new THREE.Group();
-    const floorY = -PLATFORM_H - 0.1;
-    const width = 4;
-    const height = 3.2;
-    const depth = 5;
-    const centerZ = 0;
-    const frontZ = centerZ + depth / 2;
-    const backZ = centerZ - depth / 2;
-    const topY = floorY + height;
-
-    const shellParts = [
-      new THREE.BoxGeometry(0.14, height, depth).translate(-width / 2 + 0.07, floorY + height / 2, centerZ),
-      new THREE.BoxGeometry(0.14, height, depth).translate(width / 2 - 0.07, floorY + height / 2, centerZ),
-      new THREE.BoxGeometry(width, 0.16, depth).translate(0, topY - 0.08, centerZ),
-      new THREE.BoxGeometry(width, 0.12, depth).translate(0, floorY + 0.06, centerZ),
-      new THREE.BoxGeometry(width, height, 0.14).translate(0, floorY + height / 2, backZ),
-    ];
-    const shell = new THREE.Mesh(
-      mergeGeometries(shellParts)!,
-      new THREE.MeshStandardMaterial({ color: 0x151821, roughness: 0.9, metalness: 0.08 }),
-    );
-    shell.receiveShadow = true;
-    tunnel.add(shell);
-    for (const part of shellParts) part.dispose();
-
-    const recess = new THREE.Mesh(
-      new THREE.PlaneGeometry(width - 0.4, height - 0.35),
-      new THREE.MeshBasicMaterial({ color: 0x05070c, side: THREE.DoubleSide }),
-    );
-    recess.position.set(0, floorY + height / 2, backZ + 0.08);
-    tunnel.add(recess);
-    const rearLight = new THREE.PointLight(0xffa65e, 0.8, 4.5, 2);
-    rearLight.position.set(0, floorY + 1.85, backZ + 0.35);
-    tunnel.add(rearLight);
-
-    const frameParts = [
-      new THREE.BoxGeometry(width + 0.12, 0.12, 0.12).translate(0, topY + 0.02, frontZ),
-      new THREE.BoxGeometry(0.12, height, 0.12).translate(-width / 2, floorY + height / 2, frontZ),
-      new THREE.BoxGeometry(0.12, height, 0.12).translate(width / 2, floorY + height / 2, frontZ),
-    ];
-    const frame = new THREE.Mesh(
-      mergeGeometries(frameParts)!,
-      new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0x4b91ff).multiplyScalar(1.7),
-        toneMapped: false,
-      }),
-    );
-    this.emitters.push(frame);
-    tunnel.add(frame);
-    for (const part of frameParts) part.dispose();
-
-    const haze = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.15, 2.3),
-      new THREE.MeshBasicMaterial({
-        map: hazeSpriteTexture(),
-        color: 0xffc88f,
-        transparent: true,
-        opacity: 0.14,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-      }),
-    );
-    haze.position.set(0, floorY + 1.55, backZ + 0.2);
-    this.tunnelHazeMaterial = haze.material as THREE.MeshBasicMaterial;
-    tunnel.add(haze);
-
-    const lettering = bannerTexture('COUCH ARENA', '#080d18', '#dceaff', 1024, 128);
-    const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, 0.42),
-      new THREE.MeshBasicMaterial({
-        map: lettering,
-        color: new THREE.Color(1.5, 1.5, 1.5),
-        toneMapped: false,
-      }),
-    );
-    sign.position.set(0, topY + 0.3, frontZ + 0.07);
-    tunnel.add(sign);
-
-    const runway = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.8, 3.15),
-      new THREE.MeshStandardMaterial({
-        color: 0x373337,
-        roughness: 0.94,
-        emissive: 0x120b09,
-        emissiveIntensity: 0.4,
-      }),
-    );
-    runway.rotation.x = -Math.PI / 2;
-    runway.position.set(0, floorY + 0.14, frontZ + 1.575);
-    tunnel.add(runway);
-    tunnel.position.set(-8.7, 0, 0);
-    tunnel.rotation.y = Math.PI / 2;
-    freezeStaticTransforms(tunnel);
-    this.group.add(tunnel);
-    this.tieredArenaGroups.push(tunnel);
+    const stage = buildWalkoutStage(-PLATFORM_H - 0.1, this.emitters, this.outsideMaterials);
+    this.tunnelHazeMaterial = stage.tunnelHazeMaterial;
+    freezeStaticTransforms(stage.group);
+    this.group.add(stage.group);
+    this.tieredArenaGroups.push(stage.group);
   }
 
   private buildVideoBoard(): void {
     const board = new THREE.Group();
-    board.position.set(0, 7.38, 0);
-    const housing = new THREE.Mesh(
-      new THREE.BoxGeometry(2.9, 1.18, 2.9),
-      new THREE.MeshStandardMaterial({ color: 0x22212a, roughness: 0.72, metalness: 0.35 }),
+    board.position.set(0, 7.42, 0);
+    const housingMat = new THREE.MeshStandardMaterial({ color: 0x161922, roughness: 0.42, metalness: 0.78 });
+    const housingParts = [
+      new THREE.BoxGeometry(3.12, 1.32, 3.12),
+      // Upper & lower architectural halo collars
+      new THREE.BoxGeometry(3.36, 0.14, 3.36).translate(0, 0.73, 0),
+      new THREE.BoxGeometry(3.26, 0.1, 3.26).translate(0, -0.71, 0),
+    ];
+    board.add(new THREE.Mesh(mergeGeometries(housingParts)!, housingMat));
+    for (const part of housingParts) part.dispose();
+
+    // Glowing gold/amber upper & lower LED accent rings around the jumbotron halo
+    const ringTrimParts = [
+      new THREE.BoxGeometry(3.4, 0.04, 3.4).translate(0, 0.66, 0),
+      new THREE.BoxGeometry(3.3, 0.035, 3.3).translate(0, -0.66, 0),
+    ];
+    const ringTrim = new THREE.Mesh(
+      mergeGeometries(ringTrimParts)!,
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xeab563).multiplyScalar(1.9) }),
     );
-    board.add(housing);
+    this.emitters.push(ringTrim);
+    board.add(ringTrim);
+    for (const part of ringTrimParts) part.dispose();
+
     this.boardCanvas = document.createElement('canvas');
     this.boardCanvas.width = 512;
     this.boardCanvas.height = 192;
@@ -1325,15 +1494,15 @@ export class Arena {
     this.boardGridTexture = ledPixelGridTexture();
     const glass = new THREE.MeshBasicMaterial({
       map: this.boardTexture,
-      color: new THREE.Color(1.5, 1.5, 1.5),
+      color: new THREE.Color(1.45, 1.45, 1.45),
       toneMapped: false,
     });
     const screenParts: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 4; i++) {
       const a = (i * Math.PI) / 2;
-      const screen = new THREE.PlaneGeometry(2.73, 0.94);
+      const screen = new THREE.PlaneGeometry(2.94, 1.06);
       screen.rotateY(a);
-      screen.translate(Math.sin(a) * 1.456, 0, Math.cos(a) * 1.456);
+      screen.translate(Math.sin(a) * 1.568, 0, Math.cos(a) * 1.568);
       screenParts.push(screen);
     }
     const screenGeometry = mergeGeometries(screenParts, false)!;
@@ -1341,7 +1510,7 @@ export class Arena {
     const screen = new THREE.Mesh(screenGeometry, glass);
     board.add(screen);
     this.boardScreens.push(screen);
-    const glow = new THREE.PointLight(0x7caaff, 5, 14, 1.5);
+    const glow = new THREE.PointLight(0x7caaff, 4.5, 14, 1.6);
     glow.position.y = -0.15;
     board.add(glow);
     this.boardGlow = glow;
@@ -1458,6 +1627,9 @@ export class Arena {
     for (const [index, cone] of this.lightCones.entries()) {
       cone.visible = tier === 'ultra' || tier === 'high' || (tier === 'medium' && index === 0);
     }
+    for (const beam of this.searchlights) {
+      beam.visible = tier === 'ultra' || tier === 'high';
+    }
   }
 
   /**
@@ -1501,6 +1673,9 @@ export class Arena {
     }
     if (this.ledBoardTexture) {
       this.ledBoardTexture.offset.x = (this.ledBoardTexture.offset.x + dt * 0.04) % 1;
+    }
+    if (this.upperRibbonTexture) {
+      this.upperRibbonTexture.offset.x = (this.upperRibbonTexture.offset.x - dt * 0.015 + 1) % 1;
     }
   }
 }

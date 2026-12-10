@@ -167,9 +167,9 @@ export class Engine {
   private applyTier(): void {
     const { tier } = this.info;
     if (this.aoPass) {
-      this.aoPass.resolutionScale = tier === 'low' ? 0.55 : 0.25;
+      this.aoPass.resolutionScale = tier === 'ultra' ? 0.5 : tier === 'high' ? 0.35 : 0.25;
     }
-    this.bloomPass?.setResolutionScale(tier === 'medium' ? 0.3 : 0.5);
+    this.bloomPass?.setResolutionScale(tier === 'medium' ? 0.35 : 0.5);
     this.resize();
   }
 
@@ -190,36 +190,48 @@ export class Engine {
       const depth = scenePass.getTextureNode('depth');
       const normal = sample((uv) => unpackRGBToNormal(scenePass.getTextureNode('normal').sample(uv)));
       aoPass = ao(depth, normal, camera);
-      aoPass.radius.value = 0.32;
-      aoPass.distanceExponent.value = 1.2;
-      aoPass.scale.value = 1.1;
+      aoPass.radius.value = 0.36;
+      aoPass.distanceExponent.value = 1.25;
+      aoPass.scale.value = 1.22;
     }
     this.aoPass = aoPass;
 
     const color = scenePass.getTextureNode('output');
     const velocityTex = scenePass.getTextureNode('velocity');
     // Threshold above skin/glove specular so only true HDR emitters (flashes, bulbs, lenses, LEDs) bloom.
-    const glow = enhanced ? bloom(color, 0.16, 0.26, 2.5) : null;
+    const glow = enhanced ? bloom(color, 0.19, 0.34, 2.2) : null;
     this.bloomPass = glow;
     const glowTexture = glow
       ? (glow as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode()
       : null;
+    // Multi-tap horizontal anamorphic broadcast lens streak on HDR stadium lights & camera flashes.
     const streak = glowTexture
       ? sample((uv) => {
-          const step = float(20).div(fx.resolution.x);
-          const offset = vec2(step, 0);
-          const center = glowTexture.sample(uv).rgb.mul(0.5);
-          const sides = glowTexture
-            .sample(uv.add(offset))
-            .rgb.add(glowTexture.sample(uv.sub(offset)).rgb)
-            .mul(0.25);
-          return vec4(center.add(sides).mul(fx.broadcastLens.mul(0.12)), 0);
+          const px = float(1).div(fx.resolution.x);
+          const off1 = vec2(px.mul(18), 0);
+          const off2 = vec2(px.mul(44), 0);
+          const off3 = vec2(px.mul(84), 0);
+          const c0 = glowTexture.sample(uv).rgb.mul(0.38);
+          const c1 = glowTexture
+            .sample(uv.add(off1))
+            .rgb.add(glowTexture.sample(uv.sub(off1)).rgb)
+            .mul(0.22);
+          const c2 = glowTexture
+            .sample(uv.add(off2))
+            .rgb.add(glowTexture.sample(uv.sub(off2)).rgb)
+            .mul(0.12);
+          const c3 = glowTexture
+            .sample(uv.add(off3))
+            .rgb.add(glowTexture.sample(uv.sub(off3)).rgb)
+            .mul(0.06);
+          const tint = vec3(0.84, 0.93, 1.08);
+          return vec4(c0.add(c1).add(c2).add(c3).mul(tint).mul(fx.broadcastLens.mul(0.16)), 0);
         })
       : null;
     const lit =
       aoPass && glow && streak
         ? vec4(color)
-            .mul(mix(1, aoPass.getTextureNode().sample(screenUV).r, 0.64))
+            .mul(mix(1, aoPass.getTextureNode().sample(screenUV).r, 0.72))
             .add(glow.add(streak))
         : color;
     // TRAA jitters the camera and resolves against reprojected history (also smooths GTAO noise).
