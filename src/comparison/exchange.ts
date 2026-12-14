@@ -117,11 +117,11 @@ export function pose(t: number, corner: Corner, reach: number, beats: Beat[]) {
 
 export type Pair = [Boxer, Boxer];
 
-export function advance(fighters: Pair, t: number, dt: number, beats: Beat[]) {
+export function advance(fighters: Pair, previous: number, t: number, beats: Beat[]) {
   const orbit = 0.22 * Math.sin(t * 0.92);
   let range = 1.09 + 0.04 * Math.cos(t * 3);
   for (const beat of beats) {
-    if (t >= beat.at && t - dt < beat.at) fighters[beat.corner === 0 ? 1 : 0].hit(beat);
+    if (previous < beat.at && beat.at <= t) fighters[beat.corner === 0 ? 1 : 0].hit(beat);
     const close = beat.type === 'hook' || beat.type === 'uppercut';
     const stepIn = beat.corner === 1 ? (beat.type === 'cross' ? 0.1 : 0.025) : 0;
     const gap =
@@ -144,7 +144,7 @@ export function advance(fighters: Pair, t: number, dt: number, beats: Beat[]) {
     const b = fighters[corner];
     b.lookAt(fighters[corner === 0 ? 1 : 0].root.position);
     b.pose = pose(t, corner, b.armLength, beats);
-    b.update(dt);
+    b.update(t - previous);
   }
 }
 
@@ -158,7 +158,7 @@ export function record(fighters: Pair) {
     }),
   );
   const frames = Array.from({ length: DURATION * FPS + 1 }, (_, i) => {
-    advance(fighters, i / FPS, 1 / FPS, reel);
+    advance(fighters, (i - 1) / FPS, i / FPS, reel);
     return { bones: fighters.map((b) => b.snapshot()), faces: faces.map((weights) => weights.slice()) };
   });
   fighters.forEach((b) => b.reset());

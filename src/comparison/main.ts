@@ -126,9 +126,10 @@ async function start() {
     const dt = previous ? Math.min(0.08, (now - previous) / 1000) : 0;
     previous = now;
     if (practice) {
+      const last = live;
       live += dt;
       beats = beats.filter((b) => live - b.at < 0.6);
-      advance(fighters, live, dt, beats);
+      advance(fighters, last, live, beats);
     } else {
       if (playing) t = (t + dt * speed) % DURATION;
       seek(t);

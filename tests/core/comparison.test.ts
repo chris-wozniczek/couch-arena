@@ -1,7 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { compression, DURATION, impact, pose, reel } from '../../src/comparison/exchange';
+import {
+  compression,
+  DURATION,
+  impact,
+  pose,
+  reel,
+  record,
+  type Beat,
+  type Pair,
+} from '../../src/comparison/exchange';
 
 describe('ringside comparison', () => {
+  it('records one reaction per strike even when contact is on an exact frame boundary', () => {
+    const hits: Beat[] = [];
+    const fighters = [0, 1].map(() => ({
+      root: { traverse() {}, position: { set() {} } },
+      armLength: 0.6,
+      hit: (beat: Beat) => hits.push(beat),
+      lookAt() {},
+      update() {},
+      snapshot() {},
+      reset() {},
+    })) as unknown as Pair;
+    record(fighters);
+    expect(hits).toEqual(reel);
+  });
   it('fits complete exchanges and recoveries inside the loop', () => {
     expect(DURATION).toBe(15);
     for (const [i, beat] of reel.entries()) {
