@@ -9,6 +9,7 @@ import { setPhotoTier } from '../render/textures';
 import { advance, DURATION, impact, record, reel, strike, type Beat, type Pair } from './exchange';
 import { burst } from './impact';
 import { wardrobe } from './print';
+import { Fight } from './fight';
 
 const button = (id: string) => document.querySelector<HTMLButtonElement>('#' + id)!;
 const load = document.querySelector<HTMLDivElement>('#load')!;
@@ -50,6 +51,7 @@ async function start() {
   await report(0.7, 'Recording exchange');
   const dress = [wardrobe(fighters[0], 0), wardrobe(fighters[1], 1)];
   const seek = record(fighters);
+  const fight = new Fight(fighters);
   let comic = true,
     practice = false,
     playing = true;
@@ -94,65 +96,93 @@ async function start() {
     slider.parentElement!.append(mark);
   }
   button('mode').disabled = false;
-  button('mode').onclick = () => {
-    practice = !practice;
+  button('fight').disabled = false;
+  function mode(next: 'clip' | 'practice' | 'bout') {
+    practice = next === 'practice';
+    if (next === 'bout') {
+      select(true);
+      fight.open();
+    } else if (fight.active) fight.close();
+    button('fight').textContent = fight.active ? 'Back to clip' : 'Fight CPU';
+    button('mode').hidden = fight.active;
+    button('guard').hidden = !fight.active;
+    document.getElementById('tools')!.hidden = !fight.active;
+    document.getElementById('styles')!.hidden = fight.active;
     button('mode').setAttribute('aria-pressed', String(practice));
     button('mode').textContent = practice ? 'Back to clip' : 'Try punches';
-    document.getElementById('movie')!.hidden = practice;
-    document.getElementById('practice')!.hidden = !practice;
+    document.getElementById('movie')!.hidden = next !== 'clip';
+    document.getElementById('practice')!.hidden = next === 'clip';
     beats = [];
     live = 0;
     fighters.forEach((b) => b.reset());
+    if (fight.active) advance(fighters, 0, 0, []);
     engine.cut();
-  };
+  }
+  button('mode').onclick = () => mode(practice ? 'clip' : 'practice');
+  button('fight').onclick = () => mode(fight.active ? 'clip' : 'bout');
   const punches = document.querySelectorAll<HTMLButtonElement>('[data-punch]');
   for (const control of punches)
     control.onclick = () => {
+      if (fight.active) return fight.punch(control.dataset.punch as Beat['type']);
       if (!practice || beats.some((b) => live - b.at < 0.27)) return;
       beats.push(strike(live + 0.23, 0, control.dataset.punch as Beat['type']));
     };
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.code === 'Space' && !practice && !(event.target instanceof HTMLButtonElement)) {
+    if (
+      event.code === 'Space' &&
+      !practice &&
+      !fight.active &&
+      !(event.target instanceof HTMLButtonElement)
+    ) {
       event.preventDefault();
       play(!playing);
     }
-    if (practice)
+    if (practice || fight.active)
       for (const control of punches) {
         if (event.key.toUpperCase() === control.querySelector('kbd')!.textContent) control.click();
       }
   });
   function draw(now: number) {
     // Recorded poses can skip frames without slowing playback. Keep live IK steps small.
-    const dt = previous ? Math.min(practice ? 0.08 : 0.25, (now - previous) / 1000) : 0;
+    const dt = previous ? Math.min(practice || fight.active ? 0.08 : 0.25, (now - previous) / 1000) : 0;
     previous = now;
-    if (practice) {
+    let step = dt;
+    if (fight.active) {
+      const last = fight.time;
+      fight.tick(dt);
+      live = fight.time;
+      step = live - last;
+      beats = fight.beats;
+      if (step) advance(fighters, last, live, beats, fight.blocking);
+    } else if (practice) {
       const last = live;
       live += dt;
       beats = beats.filter((b) => live - b.at < 0.6);
       advance(fighters, last, live, beats);
     } else {
-      if (playing) t = (t + dt * speed) % DURATION;
+      step = playing ? dt * speed : 0;
+      if (playing) t = (t + step) % DURATION;
       seek(t);
       time.textContent = t.toFixed(1).padStart(4, '0');
       slider.valueAsNumber = t;
       slider.style.setProperty('--t', (100 * t) / DURATION + '%');
     }
-    const clock = practice ? live : t;
-    const events = practice ? beats : reel;
+    const clock = practice || fight.active ? live : t;
+    const events = practice || fight.active ? beats : reel;
     for (const apply of dress) apply(comic, clock, events);
     const center = fighters[0].root.position.clone().lerp(fighters[1].root.position, 0.5);
     const angle = 0.42 * Math.sin(clock * 0.86) + 0.22 * Math.cos(clock * 0.43);
-    const distance = 2.07 + 0.15 * Math.cos(clock * 1.5);
+    const down = fight.active && fight.down;
+    const distance = down ? 3.7 : (fight.active ? 2.46 : 2.07) + 0.15 * Math.cos(clock * 1.5);
     camera.position.set(
       center.x - distance * Math.cos(angle),
       1.46 + 0.11 * Math.cos(clock * 1.2),
       center.z + distance * Math.sin(angle),
     );
-    camera.lookAt(center.x, camera.aspect < 1 ? 1.04 : 1.36, center.z);
+    camera.lookAt(center.x, down ? 0.83 : camera.aspect < 1 ? 1.04 : 1.36, center.z);
     camera.fov = (2 * Math.atan(Math.max(0.29, 0.465 / camera.aspect)) * 180) / Math.PI;
     camera.updateProjectionMatrix();
-    const step = practice ? dt : playing ? dt * speed : 0;
     arena.update(step, 0.54);
     arena.prepareShadows();
     arena.contact.update();
@@ -175,6 +205,7 @@ async function start() {
   previous = 0;
   comic = true;
   draw(performance.now());
+  if (new URLSearchParams(location.search).has('bout')) mode('bout');
   load.hidden = true;
   previous = 0;
   await engine.renderer.setAnimationLoop(draw);

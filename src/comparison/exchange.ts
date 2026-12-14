@@ -117,12 +117,12 @@ export function pose(t: number, corner: Corner, reach: number, beats: Beat[]) {
 
 export type Pair = [Boxer, Boxer];
 
-export function advance(fighters: Pair, previous: number, t: number, beats: Beat[]) {
+export function advance(fighters: Pair, previous: number, t: number, beats: Beat[], guarding = false) {
   const orbit = 0.22 * Math.sin(t * 0.92);
   let range = 1.09 + 0.04 * Math.cos(t * 3);
   for (const beat of beats) {
     if (previous < beat.at && beat.at <= t) fighters[beat.corner === 0 ? 1 : 0].hit(beat);
-    const close = beat.type === 'hook' || beat.type === 'uppercut';
+    const close = beat.type === 'hook' || beat.type === 'uppercut' || beat.type === 'haymaker';
     const stepIn = beat.corner === 1 ? (beat.type === 'cross' ? 0.1 : 0.025) : 0;
     const gap =
       (close ? 0.775 : beat.type === 'jab' ? 0.92 : 0.982) -
@@ -144,6 +144,12 @@ export function advance(fighters: Pair, previous: number, t: number, beats: Beat
     const b = fighters[corner];
     b.lookAt(fighters[corner === 0 ? 1 : 0].root.position);
     b.pose = pose(t, corner, b.armLength, beats);
+    if (corner === 0 && guarding) {
+      for (const hand of [b.pose.left, b.pose.right]) {
+        hand.wrist.y = 0.19;
+        hand.wrist.z = 0.14;
+      }
+    }
     b.update(t - previous);
   }
 }

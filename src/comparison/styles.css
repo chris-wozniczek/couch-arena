@@ -88,8 +88,23 @@ input:focus-visible {
   background: var(--paper);
   color: #121219;
 }
-#mode {
+nav,
+#tools {
+  display: flex;
+  gap: 6px;
+}
+nav {
   justify-self: end;
+}
+.gold {
+  background: var(--gold);
+  color: #101016;
+}
+.gold:hover {
+  background: #ffe492;
+}
+#mode,
+#tools button {
   border-color: #686874;
 }
 #mode[aria-pressed='true'] {
@@ -220,7 +235,94 @@ kbd {
   background: var(--gold);
   color: black;
 }
-@media (max-width: 690px) {
+#scores {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 14px max(4vw, env(safe-area-inset-left)) 24px;
+  display: grid;
+  grid-template-columns: minmax(0, 420px) auto minmax(0, 420px);
+  justify-content: center;
+  gap: 4vw;
+  background: linear-gradient(#080810ee, transparent);
+  font: 24px/1 'Bebas Neue';
+  text-shadow: 1px 2px 2px black;
+}
+.corner:last-child {
+  text-align: right;
+}
+#scores small {
+  color: var(--gold);
+  font-size: 16px;
+}
+.corner progress {
+  display: block;
+  width: 100%;
+  margin-top: 3px;
+  height: 7px;
+}
+#red,
+#blue {
+  height: 14px;
+  accent-color: #ff454d;
+}
+#blue {
+  accent-color: #338dff;
+}
+#round {
+  text-align: center;
+  line-height: 0.9;
+}
+#clock {
+  font-size: 36px;
+}
+#card,
+#callout {
+  position: absolute;
+  left: 50%;
+  bottom: 6%;
+  translate: -50%;
+  text-align: center;
+  background: #101016f5;
+  box-shadow: 0 5px 24px #0008;
+}
+#card {
+  width: min(390px, 92%);
+  padding: 18px 24px;
+  border-top: 3px solid var(--gold);
+  border-radius: 6px;
+}
+#card strong {
+  justify-content: center;
+  font-size: 32px;
+}
+#detail {
+  margin: 8px auto 16px;
+  line-height: 1.4;
+  color: #d7d6de;
+}
+#callout {
+  font: 26px/1 'Bebas Neue';
+  letter-spacing: 1px;
+  padding: 7px 16px;
+  transform: skew(-7deg);
+  white-space: nowrap;
+}
+#callout.warning {
+  color: #101016;
+  background: var(--gold);
+}
+#practice #guard {
+  border-color: var(--gold);
+  touch-action: none;
+}
+#practice #guard[aria-pressed='true'] {
+  background: var(--gold);
+  color: black;
+}
+#guard[aria-pressed='true'] kbd {
+  color: inherit;
+}
+@media (max-width: 800px) {
   :root {
     font-size: 12px;
   }
@@ -263,17 +365,61 @@ kbd {
   }
   #practice button {
     flex: 1;
+    min-width: 0;
     padding: 0 5px;
   }
 }
-@media (max-width: 420px) {
+@media (max-width: 530px) {
+  header {
+    grid-template-columns: 1fr auto;
+    gap: 3px;
+  }
   header strong {
-    width: 50px;
+    display: none;
+  }
+  .switch,
+  #tools {
+    justify-self: start;
+  }
+  header button,
+  .switch button {
+    padding-inline: 6px;
+  }
+  #practice button {
+    padding: 0;
+  }
+  #scores {
+    font-size: 20px;
+  }
+}
+@media (max-width: 365px) {
+  header,
+  footer {
+    padding-inline: 6px;
+    font-size: 11px;
   }
 }
 @media (max-height: 460px) {
   header,
   footer {
     padding-block: 4px;
+  }
+  #card {
+    padding: 8px 14px;
+    bottom: 3%;
+  }
+  #detail {
+    margin: 4px auto;
+  }
+  #scores {
+    padding-block: 4px;
+    font-size: 18px;
+  }
+  #clock {
+    font-size: 26px;
+  }
+  #callout {
+    bottom: 2%;
+    font-size: 20px;
   }
 }
