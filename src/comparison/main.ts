@@ -1,0 +1,185 @@
+import '@fontsource/bebas-neue/400.css';
+import '@fontsource-variable/inter/index.css';
+import './styles.css';
+import { Arena } from '../render/arena';
+import { loadCrowdAssets } from '../render/crowd-assets';
+import { Boxer, loadBoxerAssets } from '../render/boxer';
+import { Engine } from '../render/engine';
+import { setPhotoTier } from '../render/textures';
+import { advance, DURATION, impact, record, reel, strike, type Beat, type Pair } from './exchange';
+import { burst } from './impact';
+import { wardrobe } from './print';
+
+const button = (id: string) => document.querySelector<HTMLButtonElement>('#' + id)!;
+const load = document.querySelector<HTMLDivElement>('#load')!;
+const label = load.querySelector('span')!;
+const slider = document.querySelector('input')!;
+const time = document.querySelector('time')!;
+const ctx = document.querySelector<HTMLCanvasElement>('#art')!.getContext('2d')!;
+
+async function start() {
+  const report = async (progress: number, task: string) => {
+    label.textContent = task;
+    load.querySelector('progress')!.value = progress;
+    await new Promise(requestAnimationFrame);
+  };
+  const engine = new Engine(document.querySelector<HTMLCanvasElement>('#ring')!, {
+    forceWebGL: new URLSearchParams(location.search).has('webgl'),
+  });
+  const { camera, scene } = engine;
+  await report(0.1, 'Starting renderer');
+  await engine.init();
+  await report(0.25, 'Building arena');
+  const quality = engine.info.tier;
+  setPhotoTier(quality);
+  const loading = loadBoxerAssets(import.meta.env.BASE_URL, quality);
+  const crowd = loadCrowdAssets(import.meta.env.BASE_URL);
+  const arena = new Arena(scene);
+  const people = await crowd;
+  if (people?.length) arena.crowd.useArchetypes(people, quality);
+  arena.setTier(quality);
+  arena.setRefereeVisible(false);
+  await report(0.45, 'Loading fighters');
+  const assets = await loading;
+  const fighters: Pair = [
+    new Boxer(assets, { fighter: 0, gloveColor: 0xb3122a, trunkTint: 0xa91e37 }),
+    new Boxer(assets, { fighter: 1, gloveColor: 0x1b3fa6, trunkTint: 0x22478d }),
+  ];
+  scene.add(fighters[0].root, fighters[1].root);
+  arena.contact.casters = fighters;
+  await report(0.7, 'Recording exchange');
+  const dress = [wardrobe(fighters[0], 0), wardrobe(fighters[1], 1)];
+  const seek = record(fighters);
+  let comic = true,
+    practice = false,
+    playing = true;
+  let t = 0,
+    speed = 1,
+    live = 0,
+    previous = 0;
+  let beats: Beat[] = [];
+  const select = (on: boolean) => {
+    comic = on;
+    button('comic').setAttribute('aria-pressed', String(on));
+    button('current').setAttribute('aria-pressed', String(!on));
+    engine.cut();
+  };
+  button('current').onclick = () => select(false);
+  button('comic').onclick = () => select(true);
+  const play = (on: boolean) => {
+    playing = on;
+    button('play').setAttribute('aria-label', on ? 'Pause' : 'Play');
+    button('play')
+      .querySelector('path')!
+      .setAttribute('d', on ? 'M6 4h4v16H6zm8 0h4v16h-4z' : 'M6 3v18l15-9Z');
+  };
+  button('play').onclick = () => play(!playing);
+  button('restart').onclick = () => {
+    t = 0;
+    play(true);
+    engine.cut();
+  };
+  button('speed').onclick = () => {
+    speed = speed === 1 ? 0.5 : 1;
+    button('speed').textContent = speed + '×';
+  };
+  slider.oninput = () => {
+    t = slider.valueAsNumber;
+    play(false);
+    engine.cut();
+  };
+  for (const beat of reel.filter((b) => impact(b, b.at))) {
+    const mark = document.createElement('b');
+    mark.style.left = (100 * beat.at) / DURATION + '%';
+    slider.parentElement!.append(mark);
+  }
+  button('mode').disabled = false;
+  button('mode').onclick = () => {
+    practice = !practice;
+    button('mode').setAttribute('aria-pressed', String(practice));
+    button('mode').textContent = practice ? 'Back to clip' : 'Try punches';
+    document.getElementById('movie')!.hidden = practice;
+    document.getElementById('practice')!.hidden = !practice;
+    beats = [];
+    live = 0;
+    fighters.forEach((b) => b.reset());
+    engine.cut();
+  };
+  const punches = document.querySelectorAll<HTMLButtonElement>('[data-punch]');
+  for (const control of punches)
+    control.onclick = () => {
+      if (!practice || beats.some((b) => live - b.at < 0.27)) return;
+      beats.push(strike(live + 0.23, 0, control.dataset.punch as Beat['type']));
+    };
+  window.addEventListener('keydown', (event) => {
+    if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.code === 'Space' && !practice) {
+      event.preventDefault();
+      play(!playing);
+    }
+    if (practice)
+      for (const control of punches) {
+        if (event.key.toUpperCase() === control.querySelector('kbd')!.textContent) control.click();
+      }
+  });
+  function draw(now: number) {
+    const dt = previous ? Math.min(0.08, (now - previous) / 1000) : 0;
+    previous = now;
+    if (practice) {
+      live += dt;
+      beats = beats.filter((b) => live - b.at < 0.6);
+      advance(fighters, live, dt, beats);
+    } else {
+      if (playing) t = (t + dt * speed) % DURATION;
+      seek(t);
+      time.textContent = t.toFixed(1).padStart(4, '0');
+      slider.valueAsNumber = t;
+      slider.style.setProperty('--t', (100 * t) / DURATION + '%');
+    }
+    const clock = practice ? live : t;
+    const events = practice ? beats : reel;
+    for (const apply of dress) apply(comic, clock, events);
+    const center = fighters[0].root.position.clone().lerp(fighters[1].root.position, 0.5);
+    const angle = 0.42 * Math.sin(clock * 0.86) + 0.22 * Math.cos(clock * 0.43);
+    const distance = 2.07 + 0.15 * Math.cos(clock * 1.5);
+    camera.position.set(
+      center.x - distance * Math.cos(angle),
+      1.46 + 0.11 * Math.cos(clock * 1.2),
+      center.z + distance * Math.sin(angle),
+    );
+    camera.lookAt(center.x, camera.aspect < 1 ? 1.04 : 1.36, center.z);
+    camera.fov = (2 * Math.atan(Math.max(0.29, 0.465 / camera.aspect)) * 180) / Math.PI;
+    camera.updateProjectionMatrix();
+    const step = practice ? dt : playing ? dt * speed : 0;
+    arena.update(step, 0.54);
+    arena.prepareShadows();
+    arena.contact.update();
+    engine.render();
+    if (ctx.canvas.width !== engine.canvas.width || ctx.canvas.height !== engine.canvas.height) {
+      ctx.canvas.width = engine.canvas.width;
+      ctx.canvas.height = engine.canvas.height;
+    }
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    const hit = events.find((b) => impact(b, clock));
+    if (comic && hit) {
+      const point = fighters[hit.corner].gloveWorld(hit.hand);
+      burst(ctx, camera, point, hit, clock);
+    }
+  }
+  await report(0.8, 'Lighting the ring');
+  comic = false;
+  draw(performance.now());
+  await report(0.95, 'Inking the fighters');
+  previous = 0;
+  comic = true;
+  draw(performance.now());
+  load.hidden = true;
+  previous = 0;
+  await engine.renderer.setAnimationLoop(draw);
+}
+
+void start().catch((error: unknown) => {
+  console.error(error);
+  load.hidden = false;
+  label.textContent = 'Could not load the ring. Check graphics acceleration and reload.';
+});

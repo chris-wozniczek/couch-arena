@@ -1,0 +1,279 @@
+:root {
+  color-scheme: dark;
+  --paper: #f3f0e6;
+  --gold: #ffcf36;
+  font:
+    600 14px 'Inter Variable',
+    sans-serif;
+  background: #0b0b10;
+  color: var(--paper);
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  overflow: hidden;
+}
+header,
+footer {
+  background: #101016;
+  padding: 12px max(4vw, env(safe-area-inset-left));
+}
+header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  border-bottom: 1px solid #36353c;
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+strong {
+  font:
+    400 30px/1 'Bebas Neue',
+    sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  transform: skew(-8deg);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+i {
+  width: 17px;
+  height: 24px;
+  background: var(--gold);
+  transform: skew(-12deg);
+  border-left: 5px solid #101016;
+  box-shadow: -6px 0 var(--gold);
+  margin-left: 7px;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+  border: 1px solid transparent;
+  padding: 0 16px;
+  height: 40px;
+  touch-action: manipulation;
+  border-radius: 6px;
+  user-select: none;
+}
+button:hover {
+  background: #31313b;
+}
+button:active {
+  transform: translateY(1px);
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 3px;
+}
+.switch {
+  display: flex;
+  padding: 3px;
+  background: #23232c;
+  border-radius: 8px;
+}
+.switch button {
+  min-width: 112px;
+  color: #cac9d2;
+  height: 36px;
+}
+.switch [aria-pressed='true'] {
+  background: var(--paper);
+  color: #121219;
+}
+#mode {
+  justify-self: end;
+  border-color: #686874;
+}
+#mode[aria-pressed='true'] {
+  color: var(--gold);
+  border-color: var(--gold);
+}
+main {
+  position: relative;
+  overflow: hidden;
+}
+canvas,
+#load {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#art {
+  pointer-events: none;
+}
+#load {
+  background: radial-gradient(ellipse at top, #262635, #0b0b10 70%);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+}
+#load strong {
+  font-size: clamp(60px, 10vw, 160px);
+}
+#load span {
+  font-size: 13px;
+  color: #cac9d2;
+}
+progress {
+  width: 220px;
+  height: 6px;
+  accent-color: var(--gold);
+}
+footer {
+  border-top: 1px solid #36353c;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  font-variant-numeric: tabular-nums;
+}
+footer > div {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 1300px;
+  margin: auto;
+}
+[hidden] {
+  display: none !important;
+}
+#play,
+#restart {
+  padding: 8px;
+  width: 40px;
+  flex: none;
+}
+#play {
+  background: var(--gold);
+  color: black;
+}
+svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+#movie span {
+  color: #aaaab6;
+}
+#track {
+  position: relative;
+  flex: 1;
+  min-width: 48px;
+  display: flex;
+  align-items: center;
+  height: 40px;
+}
+input {
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  border-radius: 4px;
+  margin: 0;
+  cursor: pointer;
+  background: linear-gradient(to right, var(--gold) var(--t), #42424e var(--t));
+}
+input::-webkit-slider-thumb {
+  appearance: none;
+  background: white;
+  border-radius: 100%;
+  height: 15px;
+  width: 15px;
+}
+#track b {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  rotate: 45deg;
+  background: var(--gold);
+  top: 31px;
+  pointer-events: none;
+}
+#speed,
+#practice button {
+  background: #25252e;
+  min-width: 70px;
+}
+#practice {
+  justify-content: center;
+}
+#practice span {
+  border-left: 4px solid #ff423f;
+  padding-left: 10px;
+  font: 22px 'Bebas Neue';
+}
+kbd {
+  color: var(--gold);
+  padding-right: 5px;
+}
+#practice button:hover,
+#speed:hover {
+  background: #3c3c49;
+}
+#practice button:active {
+  background: var(--gold);
+  color: black;
+}
+@media (max-width: 690px) {
+  :root {
+    font-size: 12px;
+  }
+  header,
+  footer {
+    padding: 8px 12px;
+  }
+  header {
+    grid-template-columns: auto 1fr auto;
+    gap: 8px;
+  }
+  strong {
+    font-size: 19px;
+    gap: 0;
+  }
+  i,
+  kbd,
+  #practice span {
+    display: none;
+  }
+  .switch {
+    justify-self: center;
+  }
+  .switch button,
+  button,
+  #speed {
+    min-width: auto;
+    padding: 0 9px;
+  }
+  footer > div {
+    gap: 6px;
+  }
+  #play,
+  #restart {
+    width: 34px;
+    padding: 5px;
+  }
+  #speed {
+    width: 46px;
+  }
+  #practice button {
+    flex: 1;
+    padding: 0 5px;
+  }
+}
+@media (max-width: 420px) {
+  header strong {
+    width: 50px;
+  }
+}
+@media (max-height: 460px) {
+  header,
+  footer {
+    padding-block: 4px;
+  }
+}
