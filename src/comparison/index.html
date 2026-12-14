@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Couch Arena • Ringside</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <header>
+      <strong><i></i>Couch Arena</strong>
+      <div id="styles" class="switch" role="group" aria-label="Fighter style">
+        <button id="current" aria-pressed="false">Current</button>
+        <button id="comic" aria-pressed="true">Comic</button>
+      </div>
+      <div id="tools" hidden><button id="mute">Mute</button><button id="pause">Pause</button></div>
+      <nav>
+        <button id="mode" disabled>Try punches</button>
+        <button id="fight" class="gold" disabled>Fight CPU</button>
+      </nav>
+    </header>
+    <main>
+      <canvas id="ring" aria-label="Volkov in red versus Reyes in blue"></canvas>
+      <canvas id="art" aria-hidden="true"></canvas>
+      <section id="bout" hidden aria-label="Comic bout">
+        <div id="scores">
+          <div class="corner">
+            <div>Volkov <small>You</small></div>
+            <progress id="red" aria-label="Your health" max="100" value="100"></progress>
+            <progress id="energy" aria-label="Your stamina" max="100" value="100"></progress>
+          </div>
+          <div id="round">
+            <small>Round 1</small>
+            <div id="clock">0:30</div>
+          </div>
+          <div class="corner">
+            <div><small>CPU</small> Reyes</div>
+            <progress id="blue" aria-label="CPU health" max="100" value="100"></progress>
+            <progress id="fuel" aria-label="CPU stamina" max="100" value="100"></progress>
+          </div>
+        </div>
+        <div id="callout" hidden></div>
+        <div id="card" hidden>
+          <strong id="verdict"></strong>
+          <p id="detail"></p>
+          <button id="begin" class="gold">Start bout</button>
+        </div>
+      </section>
+      <div id="load" role="status"><strong>Ringside</strong><progress max="1"></progress><span></span></div>
+    </main>
+    <footer>
+      <div id="movie">
+        <button id="play" aria-label="Pause">
+          <svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zm8 0h4v16h-4z" /></svg>
+        </button>
+        <button id="restart" aria-label="Restart" title="Restart">
+          <svg viewBox="0 0 24 24"><path d="M4 4v7h7L8 8a6 6 0 1 1-1.6 6H3.3A9 9 0 1 0 6 6z" /></svg>
+        </button>
+        <time>00.0</time>
+        <div id="track">
+          <input aria-label="Time in seconds" type="range" min="0" max="15" step="0.01" value="0" />
+        </div>
+        <span>15.0</span>
+        <button id="speed" aria-label="Toggle half speed">1×</button>
+      </div>
+      <div id="practice" hidden>
+        <span>Volkov</span>
+        <button data-punch="jab"><kbd>A</kbd> Jab</button>
+        <button data-punch="cross"><kbd>S</kbd> Cross</button>
+        <button data-punch="hook"><kbd>Q</kbd> Hook</button>
+        <button data-punch="uppercut"><kbd>X</kbd> Uppercut</button>
+        <button id="guard" hidden><kbd>G</kbd> Guard</button>
+      </div>
+    </footer>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

@@ -291,8 +291,8 @@ export class Boxer {
   private shoulderShift = new THREE.Vector3();
   private upperLen = 0.25;
   private foreLen = 0.245;
-  private gloveL: THREE.Mesh;
-  private gloveR: THREE.Mesh;
+  readonly gloveL: THREE.Mesh;
+  readonly gloveR: THREE.Mesh;
   private readonly gloveClipLeft = uniform(new THREE.Vector3(0, -1000, 0));
   private readonly gloveClipRight = uniform(new THREE.Vector3(0, -1000, 0));
   private target = new THREE.Vector3(0, 1.6, 1);
