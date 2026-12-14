@@ -144,17 +144,22 @@ async function start() {
       }
   });
   function draw(now: number) {
-    // Recorded poses can skip frames without slowing playback. Keep live IK steps small.
-    const dt = previous ? Math.min(practice || fight.active ? 0.08 : 0.25, (now - previous) / 1000) : 0;
+    const dt = previous ? Math.min(practice ? 0.08 : 0.25, (now - previous) / 1000) : 0;
     previous = now;
     let step = dt;
     if (fight.active) {
-      const last = fight.time;
-      fight.tick(dt);
-      live = fight.time;
-      step = live - last;
-      beats = fight.beats;
-      if (step) advance(fighters, last, live, beats, fight.blocking);
+      // Split slow frames rather than dropping round time to keep IK steps small.
+      const count = Math.max(1, Math.ceil(dt / 0.08));
+      const start = fight.time;
+      for (let i = 0; i < count; i++) {
+        const last = fight.time;
+        fight.tick(dt / count);
+        live = fight.time;
+        beats = fight.beats;
+        if (live === last) break;
+        advance(fighters, last, live, beats, fight.blocking);
+      }
+      step = live - start;
     } else if (practice) {
       const last = live;
       live += dt;
