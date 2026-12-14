@@ -173,6 +173,16 @@ export class Bout {
   }
 
   tick(dt: number) {
+    // Match closes scoring on the bell. Resolve the open part of that last step first.
+    const left = this.match.roundClock / 1000;
+    if (this.match.fighting && dt >= left) {
+      const before = Math.max(0, left - 1e-9);
+      return this.advance(before).concat(this.advance(dt - before));
+    }
+    return this.advance(dt);
+  }
+
+  private advance(dt: number) {
     const hits: Attempt[] = [];
     this.time += dt;
     const now = this.time * 1000;

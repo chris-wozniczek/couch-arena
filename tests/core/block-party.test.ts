@@ -38,6 +38,16 @@ describe('Block Party bout', () => {
     expect(bout.punch('jab')).toBe(true);
   });
 
+  it.each([229, 230, 231])('scores an uppercut only before the bell with %i ms left', (left) => {
+    const bout = start();
+    bout.match.update(30_000 - left);
+    bout.punch('uppercut');
+    bout.tick(0.225);
+    expect(bout.tick(0.008)).toHaveLength(left > 230 ? 1 : 0);
+    expect(bout.match.phase).toBe('roundEnd');
+    expect(bout.match.totals()).toEqual(left > 230 ? [10, 9] : [10, 10]);
+  });
+
   it('ends on points at the bell or via stoppage, with no post-fight damage', () => {
     for (const stoppage of [true, false]) {
       const bout = start();
