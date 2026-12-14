@@ -123,7 +123,8 @@ async function start() {
       }
   });
   function draw(now: number) {
-    const dt = previous ? Math.min(0.08, (now - previous) / 1000) : 0;
+    // Recorded poses can skip frames without slowing playback. Keep live IK steps small.
+    const dt = previous ? Math.min(practice ? 0.08 : 0.25, (now - previous) / 1000) : 0;
     previous = now;
     if (practice) {
       const last = live;
