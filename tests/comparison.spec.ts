@@ -44,7 +44,7 @@ test('same hit, alternate inks and interactive practice', async ({ page }, info)
   await scrub(0.25);
   await capture('current');
   await page.getByRole('button', { name: 'Comic' }).click();
-  await page.getByRole('button', { name: 'Try punches' }).click();
+  await page.getByRole('button', { name: 'Try punches' }).press('Space');
   await expect(page.getByRole('slider')).toBeHidden();
   await page.keyboard.press('q');
   await expect.poll(burst, { intervals: [30] }).toBe(true);

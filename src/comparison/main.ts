@@ -113,7 +113,7 @@ async function start() {
     };
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.code === 'Space' && !practice) {
+    if (event.code === 'Space' && !practice && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault();
       play(!playing);
     }
