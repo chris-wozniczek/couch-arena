@@ -1,0 +1,181 @@
+@font-face {
+  font-family: Rooftop;
+  src: url('./art/Bangers-Regular.ttf') format('truetype');
+}
+.bp-fight {
+  --ink: #100e22;
+  --paper: #fff6df;
+  --gold: #ffdc27;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100dvh;
+  background:
+    radial-gradient(#090712 20%, transparent 21%) 0 0/8px 8px,
+    linear-gradient(130deg, #2b204a, #130d21);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  color: var(--paper);
+  font:
+    clamp(20px, 3.5vmin, 44px)/1 Rooftop,
+    sans-serif;
+  user-select: none;
+}
+.bp-fight [hidden] {
+  display: none !important;
+}
+.bp-fight canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  aspect-ratio: 16/9;
+}
+.bp-frame {
+  position: relative;
+  width: min(100%, 177.778dvh);
+  box-shadow: 0 0 0 4px var(--ink);
+}
+.bp-fight button {
+  cursor: pointer;
+  touch-action: none;
+  color: var(--paper);
+  font: inherit;
+  letter-spacing: 0.03em;
+  padding: 0.36em 0.72em;
+  border: 0.1em solid var(--paper);
+  background: var(--ink);
+  box-shadow: 0.13em 0.15em 0 var(--ink);
+  transform: skew(-8deg);
+  white-space: nowrap;
+}
+.bp-fight button:focus-visible {
+  outline: 4px solid #35f5ff;
+}
+.bp-fight button:active,
+.bp-fight [aria-pressed='true'],
+.bp-fight .bp-go {
+  background: var(--gold);
+  color: var(--ink);
+}
+.bp-fight button:hover {
+  border-color: var(--gold);
+}
+.bp-fight .bp-go {
+  position: absolute;
+  bottom: 6%;
+  left: 50%;
+  transform: translateX(-50%) rotate(-3deg) skew(-6deg);
+  font-size: 1.55em;
+}
+.bp-fight .bp-rules {
+  position: absolute;
+  bottom: 20%;
+  left: 50%;
+  background: var(--ink);
+  padding: 0.2em 0.6em;
+  white-space: nowrap;
+  transform: translateX(-50%) rotate(-3deg);
+}
+.bp-fight .bp-tools,
+.bp-fight .bp-controls {
+  position: absolute;
+  bottom: 2.5%;
+  display: flex;
+  gap: 0.45em;
+  align-items: center;
+  justify-content: center;
+}
+.bp-fight .bp-tools {
+  right: 2.5%;
+  font-size: 0.77em;
+}
+.bp-fight .bp-controls {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.bp-controls kbd {
+  font: bold 0.63em sans-serif;
+  color: var(--gold);
+  margin-right: 0.45em;
+}
+.bp-controls button:active kbd,
+.bp-controls button[aria-pressed='true'] kbd {
+  color: var(--ink);
+}
+.bp-fight .bp-guard {
+  background: #1a436b;
+}
+.bp-sheet {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.65em;
+  background: #100e22b8;
+}
+.bp-sheet strong {
+  font-weight: 400;
+  color: var(--gold);
+  font-size: 3.6em;
+  transform: rotate(-5deg);
+  text-shadow: 0.04em 0.04em var(--ink);
+}
+.bp-sheet span {
+  padding: 0.3em 0.6em;
+  background: var(--ink);
+}
+.bp-sheet button:first-of-type {
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 1.25em;
+}
+@media (max-aspect-ratio: 6/5) {
+  .bp-frame {
+    width: 100%;
+  }
+  .bp-fight .bp-controls {
+    width: 95%;
+    top: calc(100% + 1em);
+    bottom: auto;
+    flex-wrap: wrap;
+  }
+  .bp-fight .bp-tools {
+    bottom: calc(100% + 1.5em);
+    font-size: 1em;
+  }
+  .bp-fight button {
+    min-height: 46px;
+  }
+  .bp-fight .bp-go {
+    font-size: 1.25em;
+    bottom: 4%;
+  }
+  .bp-fight .bp-rules {
+    bottom: 28%;
+    font-size: 0.8em;
+  }
+  .bp-sheet strong {
+    font-size: 2.3em;
+  }
+}
+@media (max-height: 540px) and (min-aspect-ratio: 6/5) {
+  .bp-fight {
+    font-size: 3.75dvh;
+  }
+  .bp-fight .bp-tools {
+    font-size: 0.9em;
+  }
+  .bp-fight button {
+    padding: 0.6em 0.52em;
+  }
+}
+@media (pointer: coarse) {
+  .bp-controls kbd {
+    display: none;
+  }
+}
