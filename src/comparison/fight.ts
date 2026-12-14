@@ -33,12 +33,17 @@ export class Fight {
       this.held.add(e.pointerId);
     };
     guard.onlostpointercapture = (e) => this.held.delete(e.pointerId);
+    guard.onclick = (e) => {
+      // Assistive activation can send a click without a corresponding hold.
+      if (this.running && e.detail === 0 && !this.held.delete('toggle')) this.held.add('toggle');
+    };
     window.addEventListener('keydown', (e) => {
-      if (!this.active || e.repeat || e.altKey || e.metaKey || e.ctrlKey) return;
+      if (!this.active || e.altKey || e.metaKey || e.ctrlKey) return;
       if (e.code === 'KeyG' || (e.target === guard && ['Space', 'Enter'].includes(e.code))) {
-        this.held.add(e.code);
+        e.preventDefault();
+        if (!e.repeat) this.held.add(e.code);
       }
-      if (e.code === 'Escape') this.togglePause();
+      if (!e.repeat && e.code === 'Escape') this.togglePause();
     });
     window.addEventListener('keyup', (e) => this.held.delete(e.code));
     window.addEventListener('blur', () => this.pause());

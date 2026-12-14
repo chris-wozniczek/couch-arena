@@ -84,6 +84,17 @@ test('comic bout: counter, guard, pause, decision, rematch and return to clip', 
   await expect.poll(() => value('#red'), { timeout: 12000 }).toBeLessThan(100);
   await page.screenshot({ path: info.outputPath('guard.png') });
   await page.keyboard.up('g');
+  const guard = page.locator('#guard');
+  await expect(guard).toHaveAttribute('aria-pressed', 'false');
+  await guard.evaluate((el: HTMLButtonElement) => el.click());
+  await expect(guard).toHaveAttribute('aria-pressed', 'true');
+  await guard.evaluate((el: HTMLButtonElement) => el.click());
+  await expect(guard).toHaveAttribute('aria-pressed', 'false');
+  await guard.focus();
+  await page.keyboard.down('Space');
+  await expect(guard).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.up('Space');
+  await expect(guard).toHaveAttribute('aria-pressed', 'false');
   await button('Pause').click();
   const time = await page.locator('#clock').textContent();
   await page.setViewportSize({ width: 390, height: 844 });
